@@ -6,6 +6,9 @@
 /.extract-*/
 /.publish-*/
 /dist/
+/build/
+/*.spec
+/.desktop.lock
 /config.json
 /AGENTS.md
 /CLAUDE.md

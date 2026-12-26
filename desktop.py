@@ -1,0 +1,439 @@
+"""Standalone VRED API Manager for macOS. UI updates always run on the main thread."""
+import contextlib
+import json
+import os
+import re
+import sys
+import tempfile
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import QLockFile, QPointF, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap, QPolygonF
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+    QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import manager
+from compare import compare, versions, write_atomic
+from tools import lookup
+from tools.online import validate_year
+
+VERSION = "3.0.0"
+STYLE = """
+QWidget {color:#1b2d43; font-size:14px; background:transparent}
+QMainWindow, #main {background:#f5f7fb}
+#side {background:#14253e}
+#brand {color:white; font-size:17px; font-weight:700}
+#small {color:#a7b9d2; font-size:12px}
+#title {font-size:26px; font-weight:700; color:#11243c}
+#sub {color:#596f87; font-size:13px}
+#section {font-size:16px; font-weight:600}
+#card, QTableWidget, QPlainTextEdit {background:white; border:1px solid #dfe6ef; border-radius:10px}
+QLineEdit, QComboBox {background:white; border:1px solid #cbd6e4; padding:6px 10px; border-radius:6px; min-height:20px}
+QComboBox QLineEdit {border:0; padding:0}
+QLineEdit:focus, QComboBox:focus {border:1px solid #1673e6}
+QComboBox QAbstractItemView {background:white; selection-background-color:#e2efff; selection-color:#14253e}
+QPushButton {background:white; border:1px solid #d2dce9; border-radius:7px; padding:8px 14px; font-weight:500}
+QPushButton:hover {background:#edf4fe}
+QPushButton:pressed {background:#dbe8f9}
+QPushButton#action {background:#1068dd; border:1px solid #1068dd; color:white; font-weight:600}
+QPushButton#action:hover {background:#075ac7}
+QPushButton:disabled, QPushButton#action:disabled {background:#e6ebf2; color:#8293a9; border-color:#e6ebf2}
+QPushButton#nav {background:transparent; color:#c0cee1; text-align:left; border:none; padding:12px 16px}
+QPushButton#nav:hover {background:#203856; color:white}
+QPushButton#nav:checked {background:#245285; color:white; font-weight:600}
+QHeaderView::section {background:#eff3f9; padding:9px 5px; border:none; color:#50657f; font-size:13px}
+QTableWidget {selection-color:#145dbf; selection-background-color:#e3f0ff; alternate-background-color:#f8fafc}
+QTableWidget::item {padding:5px; border:0}
+QPlainTextEdit {padding:12px; font-family:Menlo,Consolas,monospace; font-size:13px}
+QProgressBar {background:#dfe7f1; border:0; border-radius:3px; max-height:6px}
+QProgressBar::chunk {background:#1682e8; border-radius:3px}
+"""
+
+
+def logo(size):
+    pix = QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size / 100, size / 100)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#1068dd"))
+    p.drawRoundedRect(5,5,90,90,21,21)
+    for y, color in [(62,"#83caff"),(49,"#b7eaff"),(36,"#ffffff")]:
+        p.setBrush(QColor(color))
+        p.drawPolygon(QPolygonF([QPointF(18,y),QPointF(50,y-16),QPointF(82,y),
+                                 QPointF(50,y+16)]))
+        if y != 36:
+            p.setBrush(QColor("#1068dd"))
+            p.drawPolygon(QPolygonF([QPointF(18,y-6),QPointF(50,y-23),QPointF(82,y-6),
+                                     QPointF(50,y+10)]))
+    p.end()
+    return pix
+
+
+def label(text, name="sub"):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.PlainText)
+    widget.setObjectName(name)
+    return widget
+
+
+def button(text, callback, name=""):
+    widget = QPushButton(text)
+    widget.setObjectName(name)
+    widget.clicked.connect(lambda: callback())
+    widget.setCursor(Qt.PointingHandCursor)
+    return widget
+
+
+def line(layout, *widgets):
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    for w in widgets:
+        if w is None:
+            row.addStretch()
+        else:
+            row.addWidget(w)
+    layout.addLayout(row)
+    return row
+
+
+def search(root, version, query):
+    if version not in versions(root) or not query.strip():
+        raise ValueError("请选择版本并输入 API 名称。")
+    lookup.ROOT = root / "versions" / version
+    found = lookup.search(query, "all", False)
+    lines = [f"VRED {version}   ·   {len(found)} 项匹配" + ("，显示前 30 项" if len(found)>30 else "")]
+    for row in found[:30]:
+        path = (lookup.ROOT / row["file"]).resolve()
+        if not path.is_relative_to(lookup.ROOT.resolve()):
+            raise ValueError("索引指向资料库之外。")
+        excerpt = path.read_text("utf8").splitlines()[row["line"]-1:row["end"]]
+        lines.extend(["", f'{row["api"]}  {row["name"]}    {row["file"]}:{row["line"]}', *excerpt, ""])
+    return "\n".join(lines)
+
+
+def perform(root, kind, args):
+    cfg = manager.config(root)
+    target = cfg.get("target_version","latest")
+    if kind == "download":
+        name = manager.online_update(root, validate_year(args[0]), target)
+        return f"VRED {name} 已入库，文档与离线包已更新。"
+    if kind == "default":
+        manager.publish(root,args[0])
+        cfg["target_version"] = args[0]
+        write_atomic(root/"config.json",json.dumps(cfg,ensure_ascii=False,indent=2)+"\n")
+        return "默认开发版本已更新。"
+    if kind == "pack":
+        manager.publish(root,target)
+        return "目录与离线包已重建。"
+    if kind == "search":
+        return search(root,*args)
+    if kind == "compare":
+        old,new = args
+        compare(root,old,new)
+        return (root/"changes"/f"{old}_to_{new}.md").read_text("utf8")
+    raise ValueError("未知操作。")
+
+
+class Job(QThread):
+    progress = Signal(str)
+
+    def __init__(self, root, kind, args):
+        super().__init__()
+        self.root, self.kind, self.args = root, kind, args
+        self.error = self.result = ""
+
+    def write(self, text):
+        self.log.write(text)
+        if text.strip():
+            self.progress.emit(text.strip().splitlines()[-1])
+        return len(text)
+
+    def flush(self):
+        self.log.flush()
+
+    def run(self):
+        try:
+            with (self.root/"update.log").open("a",encoding="utf8") as self.log:
+                self.log.write(f"\n{datetime.now().isoformat(timespec='seconds')}  {self.kind}\n")
+                with contextlib.redirect_stdout(self):
+                    try:
+                        self.result = perform(self.root,self.kind,self.args)
+                    except Exception:
+                        traceback.print_exc(file=self.log)
+                        raise
+        except Exception as exc:
+            self.error = str(exc) or type(exc).__name__
+
+
+class Window(QMainWindow):
+    def __init__(self, root):
+        super().__init__()
+        self.root, self.job = root, None
+        self.setWindowTitle("VRED API Manager")
+        self.setWindowIcon(QIcon(logo(128)))
+        self.setMinimumSize(940,620)
+        self.resize(1040,690)
+        body = QWidget()
+        self.setCentralWidget(body)
+        layout = QHBoxLayout(body)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(0)
+        sidebar = QFrame()
+        sidebar.setObjectName("side")
+        sidebar.setFixedWidth(204)
+        layout.addWidget(sidebar)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(15,28,15,19)
+        side.setSpacing(7)
+        icon = QLabel()
+        icon.setPixmap(logo(40))
+        line(side,icon,label("VRED API\nManager","brand"),None)
+        side.addSpacing(30)
+        self.stack = QStackedWidget()
+        self.group = QButtonGroup(self)
+        for i,title in enumerate(("文档资料库","查询 API","版本对比")):
+            nav = button(title, lambda index=i: self.stack.setCurrentIndex(index),"nav")
+            nav.setCheckable(True)
+            self.group.addButton(nav,i)
+            side.addWidget(nav)
+        self.group.button(0).setChecked(True)
+        side.addStretch()
+        side.addWidget(button("打开资料库",lambda:self.open(root),"nav"))
+        side.addWidget(button("查看日志",lambda:self.open(root/"update.log"),"nav"))
+        side.addWidget(label("    v"+VERSION,"small"))
+        main = QVBoxLayout()
+        main.setContentsMargins(30,26,30,20)
+        main.setSpacing(14)
+        layout.addLayout(main,1)
+        main.addWidget(self.stack,1)
+        self.library_page()
+        self.search_page()
+        self.diff_page()
+        self.status = label("准备就绪")
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0,100)
+        self.progress.setValue(0)
+        self.progress.setFixedHeight(6)
+        main.addWidget(self.status)
+        main.addWidget(self.progress)
+        self.refresh()
+
+    def page(self,title,description):
+        page = QWidget()
+        self.stack.addWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(15)
+        layout.addWidget(label(title,"title"))
+        layout.addWidget(label(description))
+        return layout
+
+    def library_page(self):
+        layout = self.page("文档资料库","从 Autodesk 下载年度英文帮助，保留每次有变化的版本。")
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(18,16,18,16)
+        self.year = QComboBox()
+        self.year.setEditable(True)
+        self.year.addItems([str(y) for y in range(max(2027,datetime.now().year),2025,-1)])
+        self.year.setCurrentText("2027")
+        self.year.setFixedWidth(118)
+        self.year.lineEdit().setMaxLength(4)
+        self.year.setInsertPolicy(QComboBox.NoInsert)
+        self.year.setToolTip("可直接输入 2026 起的年份，需官网已发布。")
+        self.download = button("下载或更新",lambda:self.start("download",self.year.currentText().strip()),"action")
+        line(box,label("VRED 年份","section"),self.year,label("也可输入后续年份"),None,self.download)
+        layout.addWidget(card)
+        self.count = label("本地版本","section")
+        self.target = QComboBox()
+        self.target.setMinimumWidth(145)
+        self.save = button("应用",lambda:self.start("default",self.target.currentData()))
+        line(layout,self.count,None,label("默认开发版本"),self.target,self.save)
+        self.table = QTableWidget(0,5)
+        self.table.setHorizontalHeaderLabels(["VRED 版本","来源","文档页数","API 声明","示例代码段"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(43)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.cellDoubleClicked.connect(lambda r,c:self.show_version())
+        layout.addWidget(self.table,1)
+        self.empty = label("还没有本地文档。选择上方年份，点击「下载或更新」即可开始。")
+        self.empty.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.empty,1)
+        self.folder = button("打开所选版本",self.show_version)
+        self.pack = button("重建离线包",lambda:self.start("pack"))
+        self.active = label("")
+        line(layout,self.active,None,self.folder,self.pack)
+
+    def search_page(self):
+        layout = self.page("查询 API","输入方法或类名，查看本地文档中的参数、返回值与原文位置。")
+        self.version = QComboBox()
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("例如 vrNodeService.findNode")
+        self.find = button("查询",lambda:self.start("search",self.version.currentText(),self.query.text().strip()),"action")
+        self.query.returnPressed.connect(self.find.click)
+        line(layout,self.version,self.query,self.find).setStretch(1,1)
+        self.matches = QPlainTextEdit()
+        self.matches.setReadOnly(True)
+        layout.addWidget(self.matches,1)
+
+    def diff_page(self):
+        layout = self.page("版本对比","比较声明、重载和弃用标记。文档缺项仍需在目标版本中核实。")
+        self.old, self.new = QComboBox(),QComboBox()
+        self.diff = button("生成对比",lambda:self.start("compare",self.old.currentText(),self.new.currentText()),"action")
+        line(layout,label("起始版本"),self.old,label("目标版本"),self.new,None,self.diff)
+        self.report = QPlainTextEdit()
+        self.report.setReadOnly(True)
+        self.report.setPlaceholderText("收录两个版本后，可在此查看差异。完整报告保存在 changes 文件夹。")
+        layout.addWidget(self.report,1)
+        self.changes = button("打开报告文件夹",lambda:self.open(self.root/"changes"))
+        line(layout,None,self.changes)
+
+    def refresh(self):
+        names = versions(self.root)
+        cfg = manager.config(self.root).get("target_version","latest")
+        default = names[-1] if names and cfg=="latest" else cfg
+        self.table.setRowCount(len(names))
+        self.table.setVisible(bool(names))
+        self.empty.setVisible(not names)
+        for r,name in enumerate(reversed(names)):
+            meta = json.loads((self.root/"versions"/name/"inventory.json").read_text("utf8"))
+            cells = [name,"官网" if meta.get("source_type")=="autodesk_help" else "安装包",
+                     *[format(meta[k],",") for k in ("docs","directives","example_blocks")]]
+            for c,value in enumerate(cells):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(r,c,item)
+        if names:
+            self.table.selectRow(0)
+        self.count.setText(f"本地版本  ·  {len(names)}")
+        self.active.setText(f"当前默认   {default}" if names else "尚未设置默认版本")
+        self.target.clear()
+        self.target.addItem("跟随最新版本","latest")
+        for name in reversed(names):
+            self.target.addItem(name,name)
+        self.target.setCurrentIndex(max(0,self.target.findData(cfg)))
+        for combo in (self.version,self.old,self.new):
+            combo.clear()
+            combo.addItems(names[::-1])
+            combo.setMinimumWidth(130)
+        if names:
+            self.version.setCurrentText(default)
+        if len(names)>1:
+            self.old.setCurrentIndex(1)
+        for control in (self.save,self.target,self.pack,self.find,self.folder):
+            control.setEnabled(bool(names))
+        self.matches.setPlaceholderText("输入关键词开始查询。" if names else "请先在文档资料库下载一个版本。")
+        self.diff.setEnabled(len(names)>1)
+        self.changes.setEnabled((self.root/"changes").is_dir())
+        self.matches.clear()
+        self.report.clear()
+
+    def show_version(self):
+        r = self.table.currentRow()
+        if r >= 0:
+            self.open(self.root/"versions"/self.table.item(r,0).text())
+
+    def open(self,path):
+        if not path.exists() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.information(self,"打开文件",f"暂时无法打开 {path}")
+
+    def start(self,kind,*args):
+        if self.job:
+            return
+        self.stack.setEnabled(False)
+        self.progress.setRange(0,0)
+        self.status.setText("处理中，请稍候…")
+        self.job = Job(self.root,kind,args)
+        self.job.progress.connect(self.update_progress)
+        self.job.finished.connect(self.finished)
+        self.job.start()
+
+    def update_progress(self,text):
+        self.status.setText(text[:64])
+        match = re.search(r"(\d+)/(\d+)$",text)
+        if match:
+            self.progress.setRange(0,int(match[2]))
+            self.progress.setValue(int(match[1]))
+        else:
+            self.progress.setRange(0,0)
+
+    def finished(self):
+        job,self.job = self.job,None
+        self.stack.setEnabled(True)
+        self.progress.setRange(0,100)
+        self.progress.setValue(0 if job.error else 100)
+        job.deleteLater()
+        if job.error:
+            self.status.setText("操作失败，可查看日志。下载中断后请重新选择同一年份。")
+            QMessageBox.warning(self,"操作失败",job.error[:600])
+        elif job.kind=="search":
+            self.matches.setPlainText(job.result)
+            self.status.setText("查询完成")
+        elif job.kind=="compare":
+            self.report.setPlainText(job.result[:60000])
+            self.status.setText("已生成 Markdown 和 JSON 报告。" + ("这里只预览前 60,000 个字符。" if len(job.result)>60000 else ""))
+        else:
+            self.refresh()
+            self.status.setText(job.result)
+
+    def closeEvent(self,event):
+        if self.job:
+            self.status.setText("操作尚未结束，请稍后关闭窗口。")
+            event.ignore()
+        else:
+            event.accept()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("VRED API Manager")
+    app.setApplicationVersion(VERSION)
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    if "--icon" in sys.argv:
+        return 0 if logo(1024).save(sys.argv[-1]) else 1
+    if getattr(sys,"frozen",False):
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    if "--smoke-test" in sys.argv:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            window = Window(root)
+            window.show()
+            app.processEvents()
+            assert not window.grab().isNull()
+            assert all((manager.APP/"tools"/f).is_file() for f in ("lookup.py","GUIDE.md","MAC.md"))
+            assert (manager.APP/"compare.py").is_file()
+            assert manager.Book(root,"2026").context.get_ca_certs()
+            window.close()
+        return 0
+    try:
+        manager.ROOT.mkdir(parents=True,exist_ok=True)
+        lock = QLockFile(str(manager.ROOT/".desktop.lock"))
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            raise RuntimeError("请检查资料库是否可写，或切换到已打开的管理器窗口。")
+        window = Window(manager.ROOT)
+        window.show()
+        return app.exec()
+    except Exception as exc:
+        QMessageBox.critical(None,"VRED API Manager",str(exc))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

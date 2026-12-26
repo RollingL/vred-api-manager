@@ -1,0 +1,74 @@
+"""Run with QT_QPA_PLATFORM=offscreen. Uses an isolated, synthetic library."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from desktop import QApplication, Window, STYLE, manager
+from test_manager import fixture
+
+
+class DesktopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setStyle("Fusion")
+        cls.app.setStyleSheet(STYLE)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.window = Window(self.root)
+        self.window.show()
+        self.app.processEvents()
+        self.addCleanup(self.window.close)
+
+    def wait(self):
+        until = time.monotonic()+30
+        while self.window.job and time.monotonic()<until:
+            self.app.processEvents()
+            time.sleep(.01)
+        self.assertIsNone(self.window.job)
+        self.assertTrue(self.window.stack.isEnabled())
+
+    def test_download(self):
+        win = self.window
+        self.assertFalse(win.diff.isEnabled())
+        self.assertFalse(win.find.isEnabled())
+        with patch.object(manager,"online_update",return_value="2026.2") as fetch:
+            win.year.setCurrentText("2026")
+            win.download.click()
+            self.wait()
+            fetch.assert_called_once_with(self.root,"2026","latest")
+            self.assertIn("2026.2",win.status.text())
+
+    def test_library(self):
+        win = self.window
+        for version,method in (("2026.2","old"),("2027.2","new")):
+            src = fixture(self.root,version,f".. py:method:: Test.{method}(a)\n    :type a: int\n")
+            manager.snapshot(self.root,src)
+        win.refresh()
+        self.assertEqual(win.table.rowCount(),2)
+        win.target.setCurrentText("2026.2")
+        win.save.click()
+        self.wait()
+        self.assertEqual(manager.config(self.root)["target_version"],"2026.2")
+        win.group.button(1).click()
+        win.query.setText("Test.old")
+        win.find.click()
+        self.wait()
+        self.assertIn("Test.old(a)",win.matches.toPlainText())
+        win.group.button(2).click()
+        win.diff.click()
+        self.wait()
+        self.assertIn("Test.new",win.report.toPlainText())
+        self.assertTrue((self.root/"changes/2026.2_to_2027.2.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

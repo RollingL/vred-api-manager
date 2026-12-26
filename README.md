@@ -1,8 +1,20 @@
 # VRED API Manager
 
-在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2026 年起的年度帮助。只需 Python 3.9 或更高版本和标准库，下载文档无需安装 VRED。
+在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2026 年起的年度帮助，无需安装 VRED。
 
-## 在 Mac 上开始
+## 独立 Mac 应用
+
+从 [Releases](https://github.com/RollingL/vred-api-manager/releases/latest) 下载适合本机的 ZIP。Apple 芯片选择 `arm64`，Intel 选择 `x86_64`。解压后将 `VRED API Manager.app` 拖入「应用程序」，双击打开。已内置 Python 和 Qt，无需安装依赖，也无需启动终端。GitHub 的 Source code 下载项仅含源码。
+
+首次打开时，如果 macOS 提示无法验证开发者，请先核实来源。该构建仅采用本地签名，没有 Apple Developer ID 和公证。如确认信任，请参阅 [Apple 打开 App 说明](https://support.apple.com/zh-cn/102445)。
+
+- 在「文档资料库」中选择或输入年份，点击「下载或更新」。进度条显示当前阶段，重复下载不会覆盖旧快照。
+- 选择默认开发版本后点「应用」。在「查询 API」中搜索 `vrNodeService.findNode`。收录两份资料后可在「版本对比」生成报告。
+- 点击「打开资料库」，用 Codex 或 Claude Code 打开 `~/VRED-API-Library`。此目录与旧版共用，替换 App 会保留数据。应用不会将本地资料回传 GitHub。
+
+## Mac 源码运行方式（可选）
+
+以下步骤仅适用于脚本版。若要从源码构建图形版，请在 macOS 上使用 Python 3.12 虚拟环境，运行 `python -m pip install -r requirements-mac.txt` 和 `bash build_macos.sh`。成品位于 `dist/`。
 
 1. 登录有权限的 GitHub 账号，[下载项目 ZIP](https://github.com/RollingL/vred-api-manager/archive/refs/heads/main.zip)，解压到固定位置。若终端中 `python3 --version` 不可用或版本太低，先安装 [Python 3](https://www.python.org/downloads/macos/)。
 2. 双击 **`VRED API Manager.command`**。选择 **下载或更新 VRED 2026** 或 **下载或更新 VRED 2027**。也可选择 **输入后续年度**。下载进度显示在终端，完成后 Finder 打开资料库。
