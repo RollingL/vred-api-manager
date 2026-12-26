@@ -25,8 +25,6 @@ jobs:
         run: python -c "import updater; print('version='+updater.VERSION)" >> $env:GITHUB_OUTPUT
       - run: python build_windows.py
       - run: python test_upgrade_package.py --feed
-        env:
-          RELEASE_READER: ${{ github.token }}
       - name: Prepare executable and checksum
         shell: pwsh
         run: |
@@ -51,7 +49,7 @@ jobs:
         with:
           name: Windows-x64
       - run: sha256sum --check *.sha256
-      - name: Publish Windows x64 in the private project
+      - name: Publish Windows x64 on GitHub
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}

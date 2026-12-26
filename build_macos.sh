@@ -20,7 +20,7 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir --name "$name" \
     --add-data 'tools/GUIDE.md:tools' --add-data 'tools/MAC.md:tools' \
     --add-data 'tools/lookup.py:tools' --add-data 'compare.py:.' \
     --copy-metadata PySide6-Essentials --copy-metadata shiboken6 \
-    --copy-metadata keyring --copy-metadata certifi desktop.py
+    --copy-metadata certifi desktop.py
 plist="$bundle/Contents/Info.plist"
 version=$(python -c "from updater import VERSION; print(VERSION)")
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"

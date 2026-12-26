@@ -1,6 +1,5 @@
 """Installer integration test. Only copies in a temporary folder are ever swapped."""
 import hashlib
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -12,11 +11,10 @@ import updater as u
 
 def exercise(value,root):
     if value=="--feed":
-        token = os.environ.pop("RELEASE_READER")
-        release = u.check(token,"0.0.0")
+        release = u.check("0.0.0")
         assert release and release.name==u.asset_name()
-        u.download(token,release,root/release.name,lambda msg:None)
-        print("Verified existing release via authenticated GitHub API",release.version,release.name)
+        u.download(release,root/release.name,lambda msg:None)
+        print("Verified existing release via public GitHub API without credentials",release.version,release.name)
         return
     src = Path(value).resolve()
     target = root/("VRED 测试 Manager.exe" if sys.platform=="win32" else u.BUNDLE)

@@ -65,7 +65,7 @@ def main():
            "--add-data","tools/GUIDE.md:tools","--add-data","tools/MAC.md:tools",
            "--add-data","tools/lookup.py:tools","--add-data","compare.py:.",
            "--copy-metadata","PySide6-Essentials","--copy-metadata","shiboken6",
-           "--copy-metadata","keyring","--copy-metadata","certifi","desktop.py")
+           "--copy-metadata","certifi","desktop.py")
     exe = ROOT/"dist"/(NAME+".exe")
     env = {k:v for k,v in os.environ.items() if not k.startswith(("PYTHON","VRED_"))}
     env["PATH"] = os.path.join(os.environ["SystemRoot"],"System32")

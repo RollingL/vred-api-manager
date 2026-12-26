@@ -28,8 +28,6 @@ jobs:
         run: python -c "import updater; print('version='+updater.VERSION)" >> "$GITHUB_OUTPUT"
       - run: bash build_macos.sh
       - run: python test_upgrade_package.py --feed
-        env:
-          RELEASE_READER: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.runner }}

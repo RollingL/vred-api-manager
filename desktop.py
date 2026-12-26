@@ -194,35 +194,24 @@ class Job(QThread):
 class UpdateJob(QThread):
     progress = Signal(str)
 
-    def __init__(self, action, candidate=None, secret=""):
+    def __init__(self, action, candidate=None):
         super().__init__()
-        self.action, self.candidate, self.secret = action, candidate, secret
+        self.action, self.candidate = action, candidate
         self.error, self.handoff = "",None
 
     def run(self):
         try:
-            if self.action=="remove":
-                updater.credential("remove")
-                self.candidate = None
-                return
-            token = self.secret or updater.credential()
-            if not token:
-                raise updater.UpdateError("请先连接 GitHub。只需为此私有仓库提供只读令牌。")
             if self.action=="install":
-                fresh = updater.check(token)
+                fresh = updater.check()
                 if fresh!=self.candidate:
                     raise updater.UpdateError("发布内容已变化，请重新检查更新。")
-                self.handoff = updater.prepare(token,fresh,self.progress.emit)
+                self.handoff = updater.prepare(fresh,self.progress.emit)
             else:
-                self.candidate = updater.check(token)
-                if self.secret:
-                    updater.credential("save",token)
+                self.candidate = updater.check()
         except updater.UpdateError as exc:
             self.error = str(exc)
         except Exception:
             self.error = "更新未完成，请检查网络和应用目录的写入权限。当前程序与资料库保持不变。"
-        finally:
-            self.secret = ""
 
 
 class Window(QMainWindow):
@@ -452,7 +441,7 @@ class Window(QMainWindow):
         self.report.clear()
 
     def update_page(self):
-        layout = self.page("软件更新","从 GitHub 私有仓库检查正式版。升级只替换应用，资料库和设置保留在原处。")
+        layout = self.page("软件更新","从 GitHub 公开发行页检查正式版，无需登录。升级会保留资料库和设置。")
         card = QFrame()
         card.setObjectName("card")
         box = QVBoxLayout(card)
@@ -466,46 +455,29 @@ class Window(QMainWindow):
         self.auto.setChecked(self.settings.value("automatic",True,type=bool))
         self.auto.toggled.connect(lambda value:self.settings.setValue("automatic",value))
         box.addWidget(self.auto)
-        self.message = label("已连接 GitHub，可检查更新。" if self.authorized() else "首次使用请在下方连接 GitHub。")
+        self.message = label("可随时点击「检查更新」查看适用于这台电脑的新版本。")
         self.message.setWordWrap(True)
         box.addWidget(self.message)
         layout.addWidget(card)
-        layout.addWidget(label("GitHub 授权","section"))
-        guide = label("创建细粒度令牌，选择 Only select repositories，仅勾选 RollingL/vred-api-manager，授予 Contents 只读权限。令牌保存在系统凭据库，过期后请重新连接。")
-        guide.setWordWrap(True)
-        layout.addWidget(guide)
-        self.secret = QLineEdit()
-        self.secret.setEchoMode(QLineEdit.Password)
-        self.secret.setPlaceholderText("在此粘贴 GitHub 只读令牌")
-        self.connect_token = button("验证并保存",lambda:self.run_update("save"))
-        self.secret.returnPressed.connect(self.connect_token.click)
-        self.disconnect_token = button("断开连接",lambda:self.run_update("remove"))
-        self.disconnect_token.setEnabled(self.authorized())
-        line(layout,self.secret,self.connect_token,self.disconnect_token).setStretch(0,1)
-        line(layout,button("创建只读令牌",lambda:QDesktopServices.openUrl(QUrl(updater.TOKEN_PAGE))),
-             button("查看发布页",lambda:QDesktopServices.openUrl(QUrl(updater.RELEASES))),None)
+        line(layout,label("更新来源   "+updater.REPO),None,
+             button("查看发布页",lambda:QDesktopServices.openUrl(QUrl(updater.RELEASES))))
+        info = label("发现新版本时，侧栏会显示圆点。点击「升级并重启」后，程序会下载并校验安装包，再替换当前应用。")
+        info.setWordWrap(True)
+        layout.addWidget(info)
         layout.addStretch()
         self.timer = QTimer(self)
         self.timer.setInterval(24*60*60*1000)
         self.timer.timeout.connect(self.auto_check)
 
-    def authorized(self):
-        return self.settings.value("connected",False,type=bool)
-
     def auto_check(self):
-        if self.auto.isChecked() and self.authorized() and not self.job and not self.update_job:
+        if self.auto.isChecked() and not self.update_job:
             self.run_update("auto")
 
     def run_update(self,action):
-        if self.job or self.update_job:
-            return
-        secret = self.secret.text().strip() if action=="save" else ""
-        if action=="save" and not secret:
-            self.message.setText("请先粘贴有效的只读令牌。")
+        if self.update_job or (self.job and action!="auto"):
             return
         if action=="install" and self.candidate is None:
             return
-        self.secret.clear()
         self.message.setText("正在检查 GitHub…" if action!="install" else "正在确认发布信息…")
         self.stack.widget(3).setEnabled(False)
         if action=="install":
@@ -513,7 +485,7 @@ class Window(QMainWindow):
             self.group.button(3).click()
             self.progress.setRange(0,0)
             self.status.setText("正在准备升级…")
-        self.update_job = UpdateJob(action,self.candidate,secret)
+        self.update_job = UpdateJob(action,self.candidate)
         self.update_job.progress.connect(self.update_progress)
         self.update_job.finished.connect(self.update_finished)
         self.update_job.start()
@@ -535,16 +507,10 @@ class Window(QMainWindow):
             self.message.setText(worker.error)
             self.group.button(3).setText("软件更新   !")
             return
-        if worker.action in ("save","remove"):
-            self.settings.setValue("connected",worker.action=="save")
-            self.settings.sync()
-        self.disconnect_token.setEnabled(self.authorized())
         self.candidate = worker.candidate
         self.upgrade.setEnabled(bool(self.candidate))
         self.group.button(3).setText("软件更新")
-        if worker.action=="remove":
-            self.message.setText("已删除本机保存的授权，自动检查已暂停。")
-        elif self.candidate:
+        if self.candidate:
             self.message.setText(f"有新版本 v{self.candidate.version}，约 {self.candidate.size/1024**2:.1f} MB。点击升级后会自动重启。")
             self.group.button(3).setText("软件更新   ●")
         else:
@@ -626,8 +592,6 @@ def main():
         for argument in sys.argv:
             if argument.startswith("--expect-version=") and argument.split("=",1)[1]!=VERSION:
                 return 2
-        if getattr(sys,"frozen",False):
-            assert updater.keychain().priority>0
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             window = Window(root)

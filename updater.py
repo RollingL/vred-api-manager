@@ -1,4 +1,4 @@
-"""Private GitHub release feed for the desktop application, separate from API updates."""
+"""Public GitHub release feed for the desktop application, separate from API updates."""
 import hashlib
 import http.client
 import json
@@ -17,13 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 REPO = "RollingL/vred-api-manager"
 RELEASES = f"https://github.com/{REPO}/releases"
-TOKEN_PAGE = ("https://github.com/settings/personal-access-tokens/new?"
-              "name=VRED+API+Manager&target_name=RollingL&contents=read")
-SERVICE = "com.rollingl.vredapimanager.updates"
-ACCOUNT = "github-release-reader"
 BASE = f"https://api.github.com/repos/{REPO}/releases"
 CDNS = {"objects.githubusercontent.com","release-assets.githubusercontent.com",
         "github-releases.githubusercontent.com"}
@@ -33,36 +29,6 @@ BUNDLE = "VRED API Manager.app"
 
 class UpdateError(Exception):
     pass
-
-
-def keychain():
-    if sys.platform == "win32":
-        from keyring.backends.Windows import WinVaultKeyring
-        vault = WinVaultKeyring()
-        vault.persist = "local machine"
-    elif sys.platform == "darwin":
-        from keyring.backends.macOS import Keyring
-        vault = Keyring()
-    else:
-        raise UpdateError("仅支持 Windows 和 macOS。")
-    if vault.priority <= 0:
-        raise UpdateError("系统凭据库不可用。")
-    return vault
-
-
-def credential(action="read", value=None):
-    try:
-        vault = keychain()
-        if action == "save":
-            vault.set_password(SERVICE,ACCOUNT,value)
-        else:
-            token = vault.get_password(SERVICE,ACCOUNT)
-            if action=="read":
-                return token
-            if token and action=="remove":
-                vault.delete_password(SERVICE,ACCOUNT)
-    except Exception:
-        raise UpdateError("系统凭据库不可用，请解锁钥匙串或检查 Windows 凭据管理器。") from None
 
 
 def asset_name(system=None, machine=None):
@@ -115,9 +81,7 @@ def choose(rows, name, current=VERSION):
 
 
 @contextmanager
-def request(token, asset_id=None, page=1):
-    if not token or not re.fullmatch(r"[A-Za-z0-9_.=+-]{12,2048}",token):
-        raise UpdateError("请先在软件更新中连接 GitHub，只需此仓库的只读权限。")
+def request(asset_id=None, *, page=1):
     url = BASE + (f"/assets/{int(asset_id)}" if asset_id else f"?per_page=100&page={page}")
     context = ssl.create_default_context()
     for hop in range(4):
@@ -126,8 +90,6 @@ def request(token, asset_id=None, page=1):
             raise UpdateError("GitHub 下载地址异常，已停止。")
         headers = {"User-Agent":f"VRED-API-Manager/{VERSION}",
                    "Accept":"application/octet-stream" if asset_id else "application/vnd.github+json"}
-        if not hop:
-            headers["Authorization"] = "Bearer "+token
         path = parsed.path + ("?"+parsed.query if parsed.query else "")
         with closing(http.client.HTTPSConnection(parsed.netloc,context=context,timeout=25)) as conn:
             conn.request("GET",path,headers=headers)
@@ -138,16 +100,18 @@ def request(token, asset_id=None, page=1):
                 if asset_id and response.status in (301,302,303,307,308):
                     url = response.getheader("Location","")
                     continue
-                if response.status in (401,403,404):
-                    raise UpdateError(f"GitHub 拒绝访问 ({response.status})。请检查令牌有效期、仓库选择和 Contents 只读权限。")
+                if response.status in (403,429):
+                    raise UpdateError("GitHub 暂时限制了请求，请稍后重试或点击「查看发布页」。")
+                if response.status in (401,404):
+                    raise UpdateError("无法访问公开发布文件，请稍后重新检查或点击「查看发布页」。")
                 raise UpdateError(f"GitHub 暂时无法访问 (HTTP {response.status})。")
     raise UpdateError("GitHub 下载重定向次数过多。")
 
 
-def check(token, current=VERSION, name=None):
+def check(current=VERSION, name=None):
     rows = []
     for page in range(1,11):
-        with request(token,page=page) as response:
+        with request(page=page) as response:
             items = json.loads(response.read(12*1024*1024))
         if not isinstance(items,list):
             raise UpdateError("无法识别 GitHub 版本列表。")
@@ -157,10 +121,10 @@ def check(token, current=VERSION, name=None):
     return choose(rows,name or asset_name(),current)
 
 
-def download(token, release, dest, report):
+def download(release, dest, report):
     expected = release.digest
     if release.checksum_id:
-        with request(token,release.checksum_id) as response:
+        with request(release.checksum_id) as response:
             sidecar = response.read(1024).decode("ascii").strip().split()
         if (not sidecar or not re.fullmatch("[0-9a-fA-F]{64}",sidecar[0])
                 or expected and expected!=sidecar[0].lower()):
@@ -168,7 +132,7 @@ def download(token, release, dest, report):
         expected = sidecar[0].lower()
     sha = hashlib.sha256()
     count = 0
-    with request(token,release.asset_id) as response, dest.open("xb") as f:
+    with request(release.asset_id) as response, dest.open("xb") as f:
         while chunk := response.read(256*1024):
             count += len(chunk)
             if count>release.size:
@@ -212,7 +176,7 @@ def unpack(archive, folder, version):
     return app
 
 
-def prepare(token,release,report):
+def prepare(release,report):
     target = installed_path()
     if release.name!=asset_name() or parts(release.version)<=parts(VERSION):
         raise UpdateError("此更新与当前应用不匹配。")
@@ -222,7 +186,7 @@ def prepare(token,release,report):
         raise UpdateError("应用所在目录无法写入。请将应用放到当前用户可写的目录后再试。") from None
     try:
         archive = work/release.name
-        digest = download(token,release,archive,report)
+        digest = download(release,archive,report)
         report("正在验证安装包和内置运行环境…")
         if sys.platform=="darwin":
             package = unpack(archive,work,release.version)

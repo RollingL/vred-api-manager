@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,18 @@ def row(tag,name=WIN,**extra):
 
 
 class Updates(unittest.TestCase):
+    def test_public_feed_without_authorization(self):
+        with patch.object(u.http.client,"HTTPSConnection") as make:
+            connection=make.return_value
+            resp=connection.getresponse.return_value.__enter__.return_value
+            resp.status=200
+            resp.read.return_value=json.dumps([row("v3.2.0-windows.5")]).encode()
+            self.assertEqual(u.check("3.1.0",WIN).version,"3.2.0")
+            self.assertEqual(set(connection.request.call_args.kwargs["headers"]),{"User-Agent","Accept"})
+            resp.status=429
+            with self.assertRaises(u.UpdateError):
+                u.check()
+
     def test_platform_and_version(self):
         feed = [row("v3.10.1-windows.4"),row("v3.11.0-build.1",ARM),
                 row("v3.12.0-build.2",INTEL),row("v3.20.0",draft=True),
@@ -44,10 +57,10 @@ class Updates(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp,patch.object(u,"request",side_effect=[
                     io.BytesIO(side.encode()),io.BytesIO(data)]):
                 if side==SHA and data==DATA:
-                    self.assertEqual(u.download("dummy",release,Path(tmp)/WIN,lambda _:None),SHA)
+                    self.assertEqual(u.download(release,Path(tmp)/WIN,lambda _:None),SHA)
                 else:
                     with self.assertRaises(u.UpdateError):
-                        u.download("dummy",release,Path(tmp)/WIN,lambda _:None)
+                        u.download(release,Path(tmp)/WIN,lambda _:None)
 
     def test_redirect(self):
         for url in ("https://release-assets.githubusercontent.com/item","https://example.com/file",
@@ -59,12 +72,12 @@ class Updates(unittest.TestCase):
                 resp.status,resp.getheader.return_value=302,url
                 second.getresponse.return_value.__enter__.return_value.status=200
                 if "release-assets" in url:
-                    with u.request("dummy_test_value",1):
+                    with u.request(1):
                         pass
-                    self.assertIn("Authorization",first.request.call_args.kwargs["headers"])
+                    self.assertNotIn("Authorization",first.request.call_args.kwargs["headers"])
                     self.assertNotIn("Authorization",second.request.call_args.kwargs["headers"])
                 else:
-                    with self.assertRaises(u.UpdateError),u.request("dummy_test_value",1):
+                    with self.assertRaises(u.UpdateError),u.request(1):
                         pass
                     second.request.assert_not_called()
 

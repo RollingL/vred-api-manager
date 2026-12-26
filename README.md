@@ -4,16 +4,15 @@
 
 ## 自动检查软件更新
 
-**首次升级至 3.1.0**　3.0.0 没有内置更新器。请从 [Releases](https://github.com/RollingL/vred-api-manager/releases) 选择 Windows x64、Mac Apple 芯片或 Mac Intel 对应的文件，退出旧程序后在原位置替换一次。资料库文件夹保持原样。
+**从 3.2.0 开始，检查和安装更新无需登录或配置令牌。** 3.0 和 3.1 用户直接从 [Releases](https://github.com/RollingL/vred-api-manager/releases) 选择 Windows x64、Mac Apple 芯片或 Mac Intel 对应的文件，退出旧程序后在原位置替换一次。资料库文件夹保持原样。
 
-1. 进入「软件更新」，点击「创建只读令牌」。登录有权访问私有项目的 GitHub 账号，资源所有者选择 `RollingL`。在 **Only select repositories** 中仅选择 `vred-api-manager`，仓库权限 **Contents** 设为 **Read-only**。请保留 GitHub 自动提供的 Metadata 读取权限。详见 [GitHub 细粒度令牌说明](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)。
-2. 仅在本机的密码输入框粘贴令牌，点击「验证并保存」。每台设备单独设置。Windows 凭据管理器或 Mac 钥匙串负责保存。到期后重建令牌并重新保存。「断开连接」会清除该设备保存的授权，在 GitHub 撤销令牌可令其立即失效。
-3. 默认启动时检查，长期开启时每 24 小时检查一次。也可点击「检查更新」。有更高的正式版时，侧栏会标记「软件更新」，点击「升级并重启」下载和安装。检查不影响本地查询，更新应用不会触发 VRED 文档下载。
-4. 安装前检查文件大小、SHA-256 和新版启动情况。程序原位替换，资料库、配置文件、查询资料和个人项目不移动。请保持应用所在目录可写，Mac 需先将应用移出下载镜像。若公司策略、系统权限或签名检查阻止操作，请通过「查看发布页」在原位置手动升级。
+1. 默认启动时检查，长期开启时每 24 小时检查一次。可以在「软件更新」关闭自动检查，或随时点击「检查更新」。发现新版本时，侧栏会出现圆点。
+2. 点击「升级并重启」。应用会检查文件大小、SHA-256 和新版启动情况，再原位替换。资料库、配置文件、查询资料和个人项目不移动。更新应用不会触发 VRED 文档下载。
+3. 应用所在目录需可写。若网络、系统权限或签名检查阻止操作，请点击「查看发布页」手动下载。
 
-没有连接 GitHub 时，仍可使用全部 VRED 资料功能。软件更新仅向 GitHub 获取发布信息和适配当前平台的安装包，不上传本地资料。SHA-256 可以校验下载完整性，发布源仍受仓库权限控制。
+软件更新只获取公开的发布信息和适配当前平台的安装包，不上传本地资料。新版不会读取或删除旧版保存在系统凭据库的令牌。如果曾专门为本工具创建令牌，可在 [GitHub 令牌设置](https://github.com/settings/personal-access-tokens) 中自行撤销。
 
-**维护者发布**　在 `updater.py` 增大 `VERSION`（三段数字）并提交至 main。构建流程验证应用、模拟替换与重启、从私有仓库下载并校验已有版本，再按平台分别发布。相同版本的构建号不触发重复升级。支持 `vX.Y.Z`、`vX.Y.Z-windows.N` 与 `vX.Y.Z-build.N`。草稿与预发布版本均会跳过。
+**维护者发布**　在 `updater.py` 增大 `VERSION`（三段数字）并提交至 main。构建流程验证应用、模拟替换与重启、匿名下载并校验已有版本，再按平台分别发布。相同版本的构建号不触发重复升级。支持 `vX.Y.Z`、`vX.Y.Z-windows.N` 与 `vX.Y.Z-build.N`。草稿与预发布版本均会跳过。
 
 ## 独立 Windows 应用
 
@@ -40,7 +39,7 @@
 
 以下步骤仅适用于脚本版。若要从源码构建图形版，请在 macOS 上使用 Python 3.12 虚拟环境，运行 `python -m pip install -r requirements-mac.txt` 和 `bash build_macos.sh`。成品位于 `dist/`。
 
-1. 登录有权限的 GitHub 账号，[下载项目 ZIP](https://github.com/RollingL/vred-api-manager/archive/refs/heads/main.zip)，解压到固定位置。若终端中 `python3 --version` 不可用或版本太低，先安装 [Python 3](https://www.python.org/downloads/macos/)。
+1. [下载项目 ZIP](https://github.com/RollingL/vred-api-manager/archive/refs/heads/main.zip)，解压到固定位置。若终端中 `python3 --version` 不可用或版本太低，先安装 [Python 3](https://www.python.org/downloads/macos/)。
 2. 双击 **`VRED API Manager.command`**。选择 **下载或更新 VRED 2026** 或 **下载或更新 VRED 2027**。也可选择 **输入后续年度**。下载进度显示在终端，完成后 Finder 打开资料库。
 3. 用 Codex 或 Claude Code 打开 **`~/VRED-API-Library`**。在 Finder 中按 ⇧⌘G 可直接输入该路径。先看 `INDEX.md`，根目录的 `AGENTS.md` 与 `CLAUDE.md` 提供查询指引。
 4. 再次选择同一年份即可检查官网更新。选择 **设置默认开发版本** 可以固定目标，`latest` 跟随本地最新版本。收录两份以上资料后可以选择 **对比两个版本**。每次更新会自动生成相邻版本报告。

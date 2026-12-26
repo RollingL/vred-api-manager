@@ -49,7 +49,7 @@ class DesktopTests(unittest.TestCase):
             fetch.assert_called_once_with(self.root,"2026","latest")
             self.assertIn("2026.2",win.status.text())
 
-    def test_updates_and_disconnect(self):
+    def test_updates_without_credentials(self):
         win = self.window
         win.settings = QSettings(str(self.root/"prefs.ini"),QSettings.IniFormat)
         release = updater.Release("99.0.1","example",1,100,"a"*64,2)
@@ -59,32 +59,24 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 time.sleep(.01)
             self.assertIsNone(win.update_job)
-        with patch("updater.check",return_value=release) as check, \
-                patch("updater.credential",return_value="dummy_test_value") as vault:
+        win.settings.setValue("connected",False)
+        with patch("updater.check",return_value=release) as check:
             win.auto.setChecked(True)
             win.auto_check()
-            check.assert_not_called()
-            win.secret.setText("dummy_test_value")
-            win.connect_token.click()
             wait_check()
-            vault.assert_called_with("save","dummy_test_value")
-            self.assertTrue(win.authorized())
-            self.assertEqual(win.secret.text(),"")
+            check.assert_called_once_with()
+            self.assertFalse(hasattr(win,"secret"))
             self.assertIn("99.0.1",win.message.text())
             self.assertTrue(win.upgrade.isEnabled())
             win.auto.setChecked(False)
             win.auto_check()
             self.assertEqual(check.call_count,1)
-            win.auto.setChecked(True)
-            win.auto_check()
+            check.return_value=None
+            win.check.click()
             wait_check()
             self.assertEqual(check.call_count,2)
-            win.disconnect_token.click()
-            wait_check()
-            vault.assert_called_with("remove")
-            self.assertFalse(win.authorized())
             self.assertFalse(win.upgrade.isEnabled())
-            self.assertNotIn("dummy_test_value",(self.root/"prefs.ini").read_text("utf8"))
+            self.assertFalse(win.settings.value("connected",type=bool))
 
     @unittest.skipUnless(sys.platform=="win32","Windows installation picker")
     def test_local_picker_and_legacy_files(self):
