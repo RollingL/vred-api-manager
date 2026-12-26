@@ -607,6 +607,11 @@ class Window(QMainWindow):
 
 
 def main():
+    if sys.platform=="win32":
+        # A GUI launched by another process may inherit an ANSI pipe.
+        for stream in (sys.stdout,sys.stderr):
+            if hasattr(stream,"reconfigure"):
+                stream.reconfigure(encoding="utf-8",errors="backslashreplace")
     app = QApplication(sys.argv)
     app.setApplicationName("VRED API Manager")
     app.setApplicationVersion(VERSION)

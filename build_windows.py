@@ -69,7 +69,9 @@ def main():
     exe = ROOT/"dist"/(NAME+".exe")
     env = {k:v for k,v in os.environ.items() if not k.startswith(("PYTHON","VRED_"))}
     env["PATH"] = os.path.join(os.environ["SystemRoot"],"System32")
-    subprocess.run([str(exe),"--smoke-test"],env=env,cwd=exe.parent,check=True,timeout=120)
+    # Exercise inherited output handles as well as the normal windowed launcher.
+    subprocess.run([str(exe),"--smoke-test"],env=env,cwd=exe.parent,stdout=subprocess.PIPE,
+                   check=True,timeout=120)
     python("test_upgrade_package.py",str(exe))
     checksum = hashlib.sha256(exe.read_bytes()).hexdigest()
     exe.with_suffix(".exe.sha256").write_bytes(f"{checksum}  {exe.name}\n".encode())
