@@ -9,10 +9,10 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QPointF, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QLockFile, QPointF, QSettings, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
     QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -22,7 +22,8 @@ from compare import compare, versions, write_atomic
 from tools import lookup
 from tools.online import validate_year
 
-VERSION = "3.0.0"
+import updater
+from updater import VERSION
 STYLE = """
 QWidget {color:#1b2d43; font-size:14px; background:transparent}
 QMainWindow, #main {background:#f5f7fb}
@@ -190,10 +191,46 @@ class Job(QThread):
             self.error = str(exc) or type(exc).__name__
 
 
+class UpdateJob(QThread):
+    progress = Signal(str)
+
+    def __init__(self, action, candidate=None, secret=""):
+        super().__init__()
+        self.action, self.candidate, self.secret = action, candidate, secret
+        self.error, self.handoff = "",None
+
+    def run(self):
+        try:
+            if self.action=="remove":
+                updater.credential("remove")
+                self.candidate = None
+                return
+            token = self.secret or updater.credential()
+            if not token:
+                raise updater.UpdateError("请先连接 GitHub。只需为此私有仓库提供只读令牌。")
+            if self.action=="install":
+                fresh = updater.check(token)
+                if fresh!=self.candidate:
+                    raise updater.UpdateError("发布内容已变化，请重新检查更新。")
+                self.handoff = updater.prepare(token,fresh,self.progress.emit)
+            else:
+                self.candidate = updater.check(token)
+                if self.secret:
+                    updater.credential("save",token)
+        except updater.UpdateError as exc:
+            self.error = str(exc)
+        except Exception:
+            self.error = "更新未完成，请检查网络和应用目录的写入权限。当前程序与资料库保持不变。"
+        finally:
+            self.secret = ""
+
+
 class Window(QMainWindow):
     def __init__(self, root):
         super().__init__()
         self.root, self.job = root, None
+        self.update_job = self.candidate = self.handoff = None
+        self.settings = QSettings("RollingL","VRED API Manager")
         self.setWindowTitle("VRED API Manager")
         self.setWindowIcon(QIcon(logo(128)))
         self.setMinimumSize(940,620)
@@ -216,7 +253,7 @@ class Window(QMainWindow):
         side.addSpacing(30)
         self.stack = QStackedWidget()
         self.group = QButtonGroup(self)
-        for i,title in enumerate(("文档资料库","查询 API","版本对比")):
+        for i,title in enumerate(("文档资料库","查询 API","版本对比","软件更新")):
             nav = button(title, lambda index=i: self.stack.setCurrentIndex(index),"nav")
             nav.setCheckable(True)
             self.group.addButton(nav,i)
@@ -236,6 +273,7 @@ class Window(QMainWindow):
         self.library_page()
         self.search_page()
         self.diff_page()
+        self.update_page()
         self.status = label("准备就绪")
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
@@ -413,6 +451,105 @@ class Window(QMainWindow):
         self.matches.clear()
         self.report.clear()
 
+    def update_page(self):
+        layout = self.page("软件更新","从 GitHub 私有仓库检查正式版。升级只替换应用，资料库和设置保留在原处。")
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(18,17,18,17)
+        box.setSpacing(12)
+        self.check = button("检查更新",lambda:self.run_update("check"))
+        self.upgrade = button("升级并重启",lambda:self.run_update("install"),"action")
+        self.upgrade.setEnabled(False)
+        line(box,label("VRED API Manager   v"+VERSION,"section"),None,self.check,self.upgrade)
+        self.auto = QCheckBox("启动时自动检查，使用期间每 24 小时检查一次")
+        self.auto.setChecked(self.settings.value("automatic",True,type=bool))
+        self.auto.toggled.connect(lambda value:self.settings.setValue("automatic",value))
+        box.addWidget(self.auto)
+        self.message = label("已连接 GitHub，可检查更新。" if self.authorized() else "首次使用请在下方连接 GitHub。")
+        self.message.setWordWrap(True)
+        box.addWidget(self.message)
+        layout.addWidget(card)
+        layout.addWidget(label("GitHub 授权","section"))
+        guide = label("创建细粒度令牌，选择 Only select repositories，仅勾选 RollingL/vred-api-manager，授予 Contents 只读权限。令牌保存在系统凭据库，过期后请重新连接。")
+        guide.setWordWrap(True)
+        layout.addWidget(guide)
+        self.secret = QLineEdit()
+        self.secret.setEchoMode(QLineEdit.Password)
+        self.secret.setPlaceholderText("在此粘贴 GitHub 只读令牌")
+        self.connect_token = button("验证并保存",lambda:self.run_update("save"))
+        self.secret.returnPressed.connect(self.connect_token.click)
+        self.disconnect_token = button("断开连接",lambda:self.run_update("remove"))
+        self.disconnect_token.setEnabled(self.authorized())
+        line(layout,self.secret,self.connect_token,self.disconnect_token).setStretch(0,1)
+        line(layout,button("创建只读令牌",lambda:QDesktopServices.openUrl(QUrl(updater.TOKEN_PAGE))),
+             button("查看发布页",lambda:QDesktopServices.openUrl(QUrl(updater.RELEASES))),None)
+        layout.addStretch()
+        self.timer = QTimer(self)
+        self.timer.setInterval(24*60*60*1000)
+        self.timer.timeout.connect(self.auto_check)
+
+    def authorized(self):
+        return self.settings.value("connected",False,type=bool)
+
+    def auto_check(self):
+        if self.auto.isChecked() and self.authorized() and not self.job and not self.update_job:
+            self.run_update("auto")
+
+    def run_update(self,action):
+        if self.job or self.update_job:
+            return
+        secret = self.secret.text().strip() if action=="save" else ""
+        if action=="save" and not secret:
+            self.message.setText("请先粘贴有效的只读令牌。")
+            return
+        if action=="install" and self.candidate is None:
+            return
+        self.secret.clear()
+        self.message.setText("正在检查 GitHub…" if action!="install" else "正在确认发布信息…")
+        self.stack.widget(3).setEnabled(False)
+        if action=="install":
+            self.stack.setEnabled(False)
+            self.group.button(3).click()
+            self.progress.setRange(0,0)
+            self.status.setText("正在准备升级…")
+        self.update_job = UpdateJob(action,self.candidate,secret)
+        self.update_job.progress.connect(self.update_progress)
+        self.update_job.finished.connect(self.update_finished)
+        self.update_job.start()
+
+    def update_finished(self):
+        worker,self.update_job = self.update_job,None
+        worker.deleteLater()
+        if worker.handoff:
+            self.handoff = worker.handoff
+            QApplication.instance().quit()
+            return
+        if worker.action=="install":
+            self.stack.setEnabled(True)
+            self.progress.setRange(0,100)
+            self.progress.setValue(0)
+            self.status.setText("已取消升级，当前版本可继续使用。")
+        self.stack.widget(3).setEnabled(True)
+        if worker.error:
+            self.message.setText(worker.error)
+            self.group.button(3).setText("软件更新   !")
+            return
+        if worker.action in ("save","remove"):
+            self.settings.setValue("connected",worker.action=="save")
+            self.settings.sync()
+        self.disconnect_token.setEnabled(self.authorized())
+        self.candidate = worker.candidate
+        self.upgrade.setEnabled(bool(self.candidate))
+        self.group.button(3).setText("软件更新")
+        if worker.action=="remove":
+            self.message.setText("已删除本机保存的授权，自动检查已暂停。")
+        elif self.candidate:
+            self.message.setText(f"有新版本 v{self.candidate.version}，约 {self.candidate.size/1024**2:.1f} MB。点击升级后会自动重启。")
+            self.group.button(3).setText("软件更新   ●")
+        else:
+            self.message.setText("已是最新正式版。上次检查  "+datetime.now().strftime("%Y-%m-%d %H:%M"))
+
     def show_version(self):
         r = self.table.currentRow()
         if r >= 0:
@@ -462,7 +599,7 @@ class Window(QMainWindow):
             self.status.setText(job.result)
 
     def closeEvent(self,event):
-        if self.job:
+        if self.job or self.update_job:
             self.status.setText("操作尚未结束，请稍后关闭窗口。")
             event.ignore()
         else:
@@ -481,6 +618,11 @@ def main():
         import certifi
         os.environ["SSL_CERT_FILE"] = certifi.where()
     if "--smoke-test" in sys.argv:
+        for argument in sys.argv:
+            if argument.startswith("--expect-version=") and argument.split("=",1)[1]!=VERSION:
+                return 2
+        if getattr(sys,"frozen",False):
+            assert updater.keychain().priority>0
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             window = Window(root)
@@ -520,7 +662,18 @@ def main():
             raise RuntimeError("请检查资料库是否可写，或切换到已打开的管理器窗口。")
         window = Window(manager.ROOT)
         window.show()
-        return app.exec()
+        if os.environ.pop("VRED_UPDATE_FAILED","")=="1":
+            window.status.setText("升级未完成，已恢复原版本。请检查应用目录权限。")
+        window.timer.start()
+        QTimer.singleShot(1800,window.auto_check)
+        result = app.exec()
+        lock.unlock()
+        if window.handoff:
+            work,helper = window.handoff
+            if helper.poll() is not None:
+                raise RuntimeError("升级助手已退出，当前版本仍可使用。")
+            (work/"go").touch()
+        return result
     except Exception as exc:
         QMessageBox.critical(None,"VRED API Manager",str(exc))
         return 1

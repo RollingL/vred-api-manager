@@ -2,6 +2,19 @@
 
 在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2026 年起的年度帮助，无需安装 VRED。
 
+## 自动检查软件更新
+
+**首次升级至 3.1.0**　3.0.0 没有内置更新器。请从 [Releases](https://github.com/RollingL/vred-api-manager/releases) 选择 Windows x64、Mac Apple 芯片或 Mac Intel 对应的文件，退出旧程序后在原位置替换一次。资料库文件夹保持原样。
+
+1. 进入「软件更新」，点击「创建只读令牌」。登录有权访问私有项目的 GitHub 账号，资源所有者选择 `RollingL`。在 **Only select repositories** 中仅选择 `vred-api-manager`，仓库权限 **Contents** 设为 **Read-only**。请保留 GitHub 自动提供的 Metadata 读取权限。详见 [GitHub 细粒度令牌说明](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)。
+2. 仅在本机的密码输入框粘贴令牌，点击「验证并保存」。每台设备单独设置。Windows 凭据管理器或 Mac 钥匙串负责保存。到期后重建令牌并重新保存。「断开连接」会清除该设备保存的授权，在 GitHub 撤销令牌可令其立即失效。
+3. 默认启动时检查，长期开启时每 24 小时检查一次。也可点击「检查更新」。有更高的正式版时，侧栏会标记「软件更新」，点击「升级并重启」下载和安装。检查不影响本地查询，更新应用不会触发 VRED 文档下载。
+4. 安装前检查文件大小、SHA-256 和新版启动情况。程序原位替换，资料库、配置文件、查询资料和个人项目不移动。请保持应用所在目录可写，Mac 需先将应用移出下载镜像。若公司策略、系统权限或签名检查阻止操作，请通过「查看发布页」在原位置手动升级。
+
+没有连接 GitHub 时，仍可使用全部 VRED 资料功能。软件更新仅向 GitHub 获取发布信息和适配当前平台的安装包，不上传本地资料。SHA-256 可以校验下载完整性，发布源仍受仓库权限控制。
+
+**维护者发布**　在 `updater.py` 增大 `VERSION`（三段数字）并提交至 main。构建流程验证应用、模拟替换与重启、从私有仓库下载并校验已有版本，再按平台分别发布。相同版本的构建号不触发重复升级。支持 `vX.Y.Z`、`vX.Y.Z-windows.N` 与 `vX.Y.Z-build.N`。草稿与预发布版本均会跳过。
+
 ## 独立 Windows 应用
 
 在 [Releases](https://github.com/RollingL/vred-api-manager/releases) 中找到 Windows x64 版本，下载 `VRED-API-Manager-Windows-x64.exe` 后双击即可。程序内置 Python、Qt 和 HTTPS 证书，首次启动需要几秒钟。无需安装依赖或运行批处理。程序未使用商业代码签名证书，下载后可根据同一发布页的 SHA-256 文件核对。

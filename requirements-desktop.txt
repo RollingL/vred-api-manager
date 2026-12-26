@@ -1,3 +1,4 @@
 PySide6-Essentials==6.8.3
 pyinstaller==6.16.0
 certifi>=2025.10.5
+keyring==25.6.0

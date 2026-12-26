@@ -45,28 +45,32 @@ def main():
     os.environ["QT_QPA_PLATFORM"]="offscreen"
     python("test_manager.py")
     python("test_desktop.py")
+    python("test_updates.py")
     Path("build").mkdir(exist_ok=True)
     make_icon(Path("build/app.ico"))
+    from updater import VERSION
+    numeric = VERSION.replace(".",",")+",0"
     meta = Path("build/win_version.txt")
-    meta.write_text("""VSVersionInfo(
-      ffi=FixedFileInfo(filevers=(3,0,0,0),prodvers=(3,0,0,0),mask=63,flags=0,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
+    meta.write_text(f"""VSVersionInfo(
+      ffi=FixedFileInfo(filevers=({numeric}),prodvers=({numeric}),mask=63,flags=0,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
       kids=[StringFileInfo([StringTable('040904B0',[
         StringStruct('FileDescription','VRED API Manager'),
-        StringStruct('FileVersion','3.0.0'),
+        StringStruct('FileVersion','{VERSION}'),
         StringStruct('ProductName','VRED API Manager'),
         StringStruct('OriginalFilename','VRED API Manager.exe'),
-        StringStruct('ProductVersion','3.0.0')])]),
+        StringStruct('ProductVersion','{VERSION}')])]),
         VarFileInfo([VarStruct('Translation',[1033,1200])])])""",encoding="utf8")
     python("-m","PyInstaller","--clean","--noconfirm","--onefile","--windowed","--noupx",
            "--name",NAME,"--icon","build/app.ico","--version-file",str(meta),
            "--add-data","tools/GUIDE.md:tools","--add-data","tools/MAC.md:tools",
            "--add-data","tools/lookup.py:tools","--add-data","compare.py:.",
            "--copy-metadata","PySide6-Essentials","--copy-metadata","shiboken6",
-           "--copy-metadata","certifi","desktop.py")
+           "--copy-metadata","keyring","--copy-metadata","certifi","desktop.py")
     exe = ROOT/"dist"/(NAME+".exe")
     env = {k:v for k,v in os.environ.items() if not k.startswith(("PYTHON","VRED_"))}
     env["PATH"] = os.path.join(os.environ["SystemRoot"],"System32")
     subprocess.run([str(exe),"--smoke-test"],env=env,cwd=exe.parent,check=True,timeout=120)
+    python("test_upgrade_package.py",str(exe))
     checksum = hashlib.sha256(exe.read_bytes()).hexdigest()
     exe.with_suffix(".exe.sha256").write_bytes(f"{checksum}  {exe.name}\n".encode())
     print(exe, checksum)

@@ -7,6 +7,7 @@ bundle="dist/$name.app"
 export QT_QPA_PLATFORM=offscreen
 python test_manager.py
 python test_desktop.py
+python test_updates.py
 mkdir -p build/App.iconset
 python desktop.py --icon build/icon.png
 for n in 16 32 128 256 512; do
@@ -19,10 +20,11 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir --name "$name" \
     --add-data 'tools/GUIDE.md:tools' --add-data 'tools/MAC.md:tools' \
     --add-data 'tools/lookup.py:tools' --add-data 'compare.py:.' \
     --copy-metadata PySide6-Essentials --copy-metadata shiboken6 \
-    --copy-metadata certifi desktop.py
+    --copy-metadata keyring --copy-metadata certifi desktop.py
 plist="$bundle/Contents/Info.plist"
-plutil -replace CFBundleShortVersionString -string "3.0.0" "$plist"
-plutil -replace CFBundleVersion -string "300" "$plist"
+version=$(python -c "from updater import VERSION; print(VERSION)")
+plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+plutil -replace CFBundleVersion -string "$version" "$plist"
 plutil -replace LSMinimumSystemVersion -string "12.0" "$plist"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
@@ -38,3 +40,4 @@ codesign --verify --deep --strict "$check/$name.app"
 env -u PYTHONPATH -u PYTHONHOME QT_QPA_PLATFORM=cocoa PATH=/usr/bin:/bin \
     "$check/$name.app/Contents/MacOS/$name" --smoke-test
 (cd dist && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
+python test_upgrade_package.py "$zip"
