@@ -1,6 +1,11 @@
 name: Build Mac app
 on:
   workflow_dispatch:
+    inputs:
+      native:
+        type: boolean
+        description: Run each build on its native CPU instead of using universal2
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/mac.yml', 'build_macos.sh', 'updater.py']
@@ -13,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: ${{ fromJSON(inputs.native && '["macos-15", "macos-15-intel"]' || '["macos-15-intel"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
@@ -27,6 +32,9 @@ jobs:
       - id: version
         run: python -c "import updater; print('version='+updater.VERSION)" >> "$GITHUB_OUTPUT"
       - run: bash build_macos.sh
+      - name: Build and validate both slices for Apple Silicon if native runners are unavailable
+        if: ${{ !inputs.native }}
+        run: bash build_macos.sh universal2
       - run: python test_upgrade_package.py --feed
       - uses: actions/upload-artifact@v4
         with:
@@ -51,6 +59,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
         run: |
+          test -s VRED-API-Manager-macOS-arm64.zip
+          test -s VRED-API-Manager-macOS-x86_64.zip
           gh release create "v$VERSION-build.$GITHUB_RUN_NUMBER" *.zip *.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "VRED API Manager $VERSION · macOS" \
