@@ -1,0 +1,212 @@
+"""Fetch one annual VRED Python book from Autodesk Help. No downloaded code is run."""
+import concurrent.futures
+import hashlib
+import http.client
+import os
+import re
+import ssl
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from urllib.parse import urljoin
+
+HOST = "help.autodesk.com"
+PREFIX = "VRED_Python_Documentation_Python_"
+PAGES = {"v1.html": "API_V1_html", "v2.html": "API_V2_html",
+         "WhatsNew.html": "WhatsNew", "Examples.html": "Examples"}
+MAX_BYTES = 12 * 1024 * 1024
+
+
+def validate_year(year):
+    if not re.fullmatch(r"20(?:2[6-9]|[3-9][0-9])", str(year)):
+        raise ValueError("请输入 2026 或以后的四位年份，例如 2027。官网不能单独选择小版本。")
+    return str(year)
+
+
+def checked_path(key):
+    if key in PAGES:
+        return PREFIX + PAGES[key] + ".html"
+    if not re.fullmatch(r"Python-(?:API-V[12]|Examples)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.html", key):
+        raise ValueError("目录中的页面路径无效：" + key)
+    return key
+
+
+def parse_page(data, year):
+    if len(data) > MAX_BYTES or b"<!ENTITY" in data:
+        raise ValueError("文档过大或格式无法识别")
+    tree = ET.fromstring(data)
+    meta = {m.get("name"): m.get("content") for m in tree.findall("./head/meta")}
+    page = tree.find('.//div[@id="body-content"]')
+    if (meta.get("release") != year or meta.get("component") != "VRED-Python-Documentation"
+            or meta.get("language") != "ENU"
+            or page is None or page.find(".//h1") is None):
+        raise ValueError("官网返回的文档年份、产品或正文不匹配")
+    return page
+
+
+def children(page, parent, section):
+    result = {}
+    for element in page.findall(".//li[@class='link ulchildlink']/a"):
+        path = urljoin(parent, element.get("href", ""))
+        if not path.startswith(section + "/"):
+            continue
+        checked_path(path)
+        result[path] = " ".join("".join(element.itertext()).split())
+    return result
+
+
+def release_from_notes(page, year):
+    matches = []
+    for node in page.iter():
+        if node.tag not in ("p", "h2", "h3", "h4", "strong", "h5"):
+            continue
+        heading = " ".join("".join(node.itertext()).split())
+        m = re.fullmatch(r"What's New in (?:Python )?API .*?\b(" + year + r"(?:\.\d+){0,2})", heading, re.I)
+        if m:
+            matches.append(m[1])
+    return max(matches, key=lambda v: tuple(map(int,v.split("."))), default=year)
+
+
+class Book:
+    def __init__(self, root, year):
+        self.year = validate_year(year)
+        self.base = f"/cloudhelp/{self.year}/ENU/VRED-Python-Documentation/files/"
+        self.url = "https://" + HOST + self.base
+        self.cache = root / ".downloads" / self.year
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.local = threading.local()
+        self.context = ssl.create_default_context()
+        self.catalog = {}
+        self.examples = {}
+        self.release = self.year
+        self.missing = []
+        self.progress = self.cache / "pending.json"
+        self.stop = threading.Event()
+
+    def file(self, key):
+        return self.cache / (hashlib.sha256(checked_path(key).encode()).hexdigest() + ".html")
+
+    def read(self, key):
+        return self.file(key).read_bytes()
+
+    def page(self, key):
+        return parse_page(self.read(key), self.year)
+
+    def request(self, key):
+        path = self.base + checked_path(key)
+        if not getattr(self.local, "connection", None):
+            self.local.connection = http.client.HTTPSConnection(HOST, context=self.context, timeout=28)
+        conn = self.local.connection
+        conn.request("GET", path, headers={"User-Agent": "VRED-API-Manager/2.0 (personal offline reference)"})
+        response = conn.getresponse()
+        if response.status != 200:
+            conn.close()
+            if response.status == 404:
+                raise FileNotFoundError(f"官网未发布或链接已更改　{self.url}{checked_path(key)}")
+            if response.status in (401,403):
+                raise PermissionError(f"官网拒绝访问 (HTTP {response.status})")
+            raise OSError(f"HTTP {response.status}")
+        return response.read(MAX_BYTES+1)
+
+    def download(self, key):
+        if self.stop.is_set():
+            return
+        path = self.file(key)
+        if self.resume and key not in PAGES and path.is_file() and path.stat().st_mtime >= self.started:
+            try:
+                self.page(key)
+                return
+            except (ET.ParseError, ValueError):
+                pass
+        for attempt in range(4):
+            try:
+                data = self.request(key)
+                parse_page(data, self.year)
+                break
+            except (FileNotFoundError, PermissionError, ssl.SSLCertVerificationError):
+                raise
+            except (OSError, http.client.HTTPException, ET.ParseError, ValueError) as exc:
+                if getattr(self.local,"connection",None):
+                    self.local.connection.close()
+                if attempt == 3:
+                    raise RuntimeError(f"下载失败 {key}　{exc}") from exc
+                if self.stop.wait(2**attempt):
+                    return
+        with tempfile.NamedTemporaryFile(dir=self.cache, delete=False) as f:
+            f.write(data)
+        os.replace(f.name, path)
+        self.stop.wait(.28)
+
+    def batch(self, pool, keys, title):
+        if not keys:
+            return
+        futures = {pool.submit(self.download,key): key for key in keys}
+        try:
+            for done, future in enumerate(concurrent.futures.as_completed(futures),1):
+                future.result()
+                if done % 40 == 0 or done == len(keys):
+                    print(f"  {title}　{done}/{len(keys)}", flush=True)
+        except BaseException:
+            self.stop.set()
+            for future in futures:
+                future.cancel()
+            raise
+
+    def fetch(self):
+        print(f"正在读取 Autodesk 官方 VRED {self.year} 英文帮助目录…", flush=True)
+        self.started = time.time()
+        self.resume = False
+        if self.progress.is_file():
+            try:
+                last = float(self.progress.read_text("utf8"))
+                if 0 <= self.started-last < 86400:
+                    self.resume = True
+                    self.started = last
+                    print("发现未完成的下载，正在校验并复用已下载的页面。")
+            except ValueError:
+                pass
+        self.progress.write_text(str(self.started), encoding="utf8")
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            self.batch(pool,PAGES,"主目录")
+            self.release = release_from_notes(self.page("WhatsNew.html"), self.year)
+            for v in ("1","2"):
+                key = "v"+v+".html"
+                refs = children(self.page(key),key,"Python-API-V"+v)
+                if len(refs) < (20 if v=="1" else 100):
+                    raise ValueError(f"API v{v} 目录不完整，已停止导入。")
+                self.catalog.update(refs)
+            print(f"年度帮助 {self.year}　更新记录版本 {self.release}　API 页面 {len(self.catalog)}",flush=True)
+            self.batch(pool,self.catalog,"API 文档")
+            todo = children(self.page("Examples.html"),"Examples.html","Python-Examples")
+            if not todo:
+                raise ValueError("官网示例目录为空，请检查网页结构。")
+            while todo:
+                if len(self.examples)+len(todo)>1500:
+                    raise ValueError("示例目录超出预期范围")
+                self.batch(pool,todo,"示例")
+                self.examples.update(todo)
+                todo={key:title for parent in todo for key,title in children(
+                    self.page(parent),parent,"Python-Examples").items() if key not in self.examples}
+            # Animation links are sometimes omitted from the child navigation.
+            known = {Path(k).stem for k in self.examples}
+            extra = {}
+            for link in self.page("Examples.html").iter("a"):
+                guid = link.get("href","").split("guid=")[-1]
+                if guid in known or not re.fullmatch(PREFIX+r"Examples_\w+",guid):
+                    continue
+                if guid.rsplit("_",1)[-1] in ("axisrotation","vertices","interpolate","turntable"):
+                    extra["Python-Examples/Animations/"+guid+".html"]="".join(link.itertext()).strip()
+                else:
+                    self.missing.append(guid)
+            self.batch(pool,extra,"补充示例")
+            self.examples.update(extra)
+        return self
+
+    def complete(self):
+        self.progress.unlink(missing_ok=True)
+
+    def fingerprints(self):
+        return {self.url+checked_path(k):hashlib.sha256(self.read(k)).hexdigest()
+                for k in [*PAGES,*self.catalog,*self.examples]}

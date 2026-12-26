@@ -1,2 +1,104 @@
-# vred-api-manager
-Download, search and compare Autodesk VRED Python API documentation on macOS and Windows.
+# VRED API Manager
+
+在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2026 年起的年度帮助。只需 Python 3.9 或更高版本和标准库，下载文档无需安装 VRED。
+
+## 在 Mac 上开始
+
+1. 登录有权限的 GitHub 账号，[下载项目 ZIP](https://github.com/RollingL/vred-api-manager/archive/refs/heads/main.zip)，解压到固定位置。若终端中 `python3 --version` 不可用或版本太低，先安装 [Python 3](https://www.python.org/downloads/macos/)。
+2. 双击 **`VRED API Manager.command`**。选择 **下载或更新 VRED 2026** 或 **下载或更新 VRED 2027**。也可选择 **输入后续年度**。下载进度显示在终端，完成后 Finder 打开资料库。
+3. 用 Codex 或 Claude Code 打开 **`~/VRED-API-Library`**。在 Finder 中按 ⇧⌘G 可直接输入该路径。先看 `INDEX.md`，根目录的 `AGENTS.md` 与 `CLAUDE.md` 提供查询指引。
+4. 再次选择同一年份即可检查官网更新。选择 **设置默认开发版本** 可以固定目标，`latest` 跟随本地最新版本。收录两份以上资料后可以选择 **对比两个版本**。每次更新会自动生成相邻版本报告。
+
+例如，收录 2026 年度文档后，可以告诉编程助手
+
+> 请根据 INDEX.md 确认本地 VRED 2026 资料的小版本，开发一个显示当前所选节点名称的插件。先用 lookup.py 核实方法签名，列出本地文档出处和在 VRED 中的验证步骤。
+
+**升级程序**　下载新版源码后替换工具目录即可。历史版本、默认设置、日志及个人工程保存在用户主目录下的 `VRED-API-Library`，请单独备份。资料库中的 `VRED-API-Mac.zip` 是离线参考包。管理器不会把资料或工程上传到 GitHub。
+
+**终端启动**　如果下载的启动文件缺少执行权限或系统无法打开，请在终端输入 `cd `，将解压后的工具文件夹拖进终端并回车。确认源码可信后运行以下命令。第一条使用选择窗口，第二条只显示文字菜单。
+
+```sh
+python3 -I -B -X utf8 mac.py
+python3 -I -B -X utf8 mac.py --terminal
+```
+
+也可以运行 `python3 -I -B -X utf8 manager.py --web 2027` 直接更新某一年。若出现证书验证错误，使用 python.org 安装包的用户可运行对应 Python 安装目录里的 `Install Certificates.command` 后重试。若官网尚未发布对应年份或更改了页面结构，请查看资料库中的 `update.log`。
+
+## 官网资料的范围
+
+工具校验年份、产品、语言与目录，再按更新说明标记可识别的小版本。官网按年度提供资料，无法任选历史补丁。后续年度需要官网发布且页面格式仍受支持。官网版不含安装包里的 `.pyi` 类型文件、配套 UI 或 VRED 运行库。代码可在 Mac 上编写和做静态检查，实际行为仍需在目标版本 VRED 中验证。
+
+## Windows 启动方式
+
+**要从 Autodesk 下载，请双击 `官网下载 VRED API.bat`。** 管理器处理 2026 年及以后的版本。要读取本机安装的文档和类型文件，仍可双击 `更新 VRED API.bat`。
+
+### 只选年份，从官网下载
+
+1. Windows 电脑上解压整个工具包，双击 `官网下载 VRED API.bat`。可用任一安装的 VRED 自带的 Python 3.9+，或独立的 Python 3.9+。不需要安装目标版本的 VRED。
+2. 输入 `1` 选择 2026，`2` 选择 2027，也能直接输入四位年份。输入 `0` 或空回车退出。官网发布后续年度后，可输入对应年份尝试。未发布或网页结构不兼容时，工具会报告错误。
+3. 等待下载、校验、生成索引和差异报告。出现“官网下载完成”后，把同目录的 `VRED-API-Mac.zip` 复制到 Mac。此操作无须再运行本机更新。
+
+官网按年度提供英文帮助。工具以更新说明中的最新标题标记小版本，无法单独选择历史补丁。不能核实时只标年份。官网提供接口文档和示例，未附安装版的 .pyi 和插件 UI。按页来源在各版的 sources.json，索引和注意事项见 API_MAP.md。示例只作为文字保存，不会自动运行。
+
+重复选择同一年份会重新检查官网内容。相同网页不会产生重复快照。内容变化或同版本已存在本机资料时，新增本地修订目录，例如 `2027.2-r2`。选定下载年份不会修改 config.json，使用 Mac 资料时可告诉 AI 具体目录名。
+
+网络中断后，在 24 小时内重新选择相同年份可继续。每次恢复都会重新读取主目录并校验已缓存页面。缓存位于 `.downloads/`，不会进入 Mac ZIP。若提示下载失败，请查看 update.log 并确认可访问 help.autodesk.com。下载阶段失败时保留已收录版本与上次生成的 ZIP。
+
+### 从 Windows 导出离线资料
+
+1. 在本机保留整个 `VRED API Manager` 文件夹。若拿到的是 Windows 工具 ZIP，先解压到可写目录，路径尽量短。
+2. 双击 `更新 VRED API.bat`。窗口会显示识别到的安装目录、版本、数量和警告。看到“更新完成”后按任意键关闭。查看生成的 `INDEX.md` 可以确认默认目标和各版本提取结果。
+3. 将同目录的 **`VRED-API-Mac.zip`** 复制到 Mac，解压到新位置。用 Codex 或 Claude Code 打开整个 `VRED-API` 文件夹。根目录已附 `AGENTS.md` 和 `CLAUDE.md`。自己的工程请另行保存，更新资料时不要覆盖已有项目。
+4. 例如，可以告诉 AI “请基于本地 VRED 2027.2 资料开发一个只读选择面板，用 lookup.py 检查 API 并给出文档出处”。换目标时直接指定已收录的版本。
+
+## 历史和对比
+
+Mac 的资料库位于 `~/VRED-API-Library`，Windows 的资料库位于管理器目录。首次运行时按需下载。资料库结构如下。
+
+| 位置 | 用途 |
+| --- | --- |
+| `versions/` | 每个目录都是独立快照，含文档、示例、查询工具、索引、清单、可用的类型文件及 SHA256SUMS。请保持原样。 |
+| `changes/` | 每次更新自动生成相邻版本的 Markdown 和 JSON 报告。手动比较生成的非相邻报告保存在当地电脑。 |
+| `projects/` | 供个人工程使用。自动更新和 Mac 打包不会包含这里的内容。 |
+| `update.log` | 更新记录，含本机路径，只在本地保留。 |
+| `config.json` | 自定义安装路径和默认开发目标。 |
+| `VRED-API-Mac.zip` | 所有已收录快照、相邻版本差异、比较脚本、版本目录及 AI 指引。 |
+
+**查看差异**　双击 `对比版本.bat`，在窗口中输入两个已收录的完整版本名，或直接按两次回车比较最近两份。只有一份时会提示等待新版本。Mac 上在根目录运行 `python3 compare.py` 也可比较。
+
+报告区分新增、在新版文档中未找到、声明变化和新增弃用标记。按 v1/v2 和完整名称分组，比较重载、参数、默认值、文档给出的类型、返回值和直接基类。变更行链接到对应的文档，部分查看器需要手动跳到所示行号。仅改说明文字通常不会算作接口变化。改名、缺页、未描述的行为变化或文档格式变化需要人工复核。
+
+**保留历史**　相同快照不会重复写入。相同版本号下的构建号、资料或生成内容发生变化时，追加 `-r2`、`-r3` 等本地修订号。修订号不是 Autodesk 版本号。即使 Windows 卸载旧版，管理器也会保留其已收录快照。请定期备份整个管理器目录。重新安装工具时保留原有 versions/ 和 config.json。
+
+## Windows 可选配置
+
+如需修改默认值，将 `config.example.json` 复制为 `config.json` 再编辑。
+
+本机更新读取 Windows 安装注册表、Program Files 下的 Autodesk 目录、`VRED_ROOT` 和自定义路径。用软件识别标记 `.swidtag` 确认版本，缺少时尝试用本地 v2 更新说明推定，并提示核对。官网下载功能独立运行，无需填写安装目录。
+
+默认 `target_version` 为 `latest`，按数字选资料库中最高的版本和修订。要一直针对某版开发，编辑 `config.json` 并重新运行更新。路径可填安装目录或其 Autodesk 父目录，使用正斜杠。例如
+
+```json
+{
+  "install_paths": ["D:/Autodesk/VREDPro-19.2"],
+  "target_version": "2027.2"
+}
+```
+
+## 遇到问题时
+
+- **没有 Python**　批处理会寻找 VRED 自带的解释器，再尝试系统 Python 3.9 或以上。非标准安装可将环境变量 `VRED_MANAGER_PYTHON` 指向可信的完整 `python.exe` 路径，并在配置中填写 VRED 安装目录。只需要标准库。
+- **没有 API 文档**　需要安装目录内具有 `doc/_sources` 的 VRED 文档。未识别到 v2 方法时不会写入该版快照。缺少可选的 `.pyi` 或部分示例时会保留可用资料，缺项见 `inventory.json`。如未来安装结构改变，可能需调整 tools/ 中的提取脚本。
+- **校验失败**　不要直接在 versions/ 中开发或修改原件。先移出新增的文件，或从备份恢复损坏的快照。打包只在校验通过后替换上一个 ZIP。若有某个安装提取失败，其他成功版本仍可打包，请以 INDEX.md 和日志为准。
+- **更新范围**　两种更新方式都只更新资料库。使用本机更新时会提取安装目录 `lib/plugins/WIN64/Scripts` 中的 .py 和 .ui。若自己也在这里放过插件，请注意这些文件会随资料进入 ZIP。原始文件及示例的权利归原权利人所有。
+
+## 可选命令行
+
+在本目录使用 Python 3.9 或更高版本运行。`--source` 仅提取指定路径，`--pack-only` 只重建已有资料包，回归测试使用临时模拟数据。
+
+```powershell
+python -I -B -X utf8 manager.py --web 2027
+python -I -B -X utf8 manager.py --source "C:\Program Files\Autodesk\VREDPro-19.2"
+python -I -B -X utf8 manager.py --pack-only
+python -I -B -X utf8 test_manager.py
+```

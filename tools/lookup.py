@@ -1,0 +1,88 @@
+"""Search local VRED API documentation. Uses only Python's standard library."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+
+def read(name):
+    return (ROOT / name).read_text(encoding="utf8")
+
+
+def search(name, api, members):
+    query = name.casefold().strip().removesuffix("()")
+    rows = [json.loads(line) for line in read("api.jsonl").splitlines()]
+    rows = [r for r in rows if api == "all" or api == r["api"]]
+    if members:
+        return [r for r in rows if r["name"].casefold().startswith(query + ".")]
+    hits = [r for r in rows if r["name"].casefold() == query]
+    if not hits and "." in query and api != "v1":
+        bases = {k.casefold(): v.casefold() for k, v in json.loads(read("inheritance.json")).items()}
+        owner, symbol = query.split(".", 1)
+        seen = set()
+        while owner in bases and owner not in seen and not hits:
+            seen.add(owner)
+            owner = bases[owner]
+            hits = [r for r in rows if r["api"] == "v2" and r["name"].casefold() == owner + "." + symbol]
+    if hits:
+        return hits
+    hits = [r for r in rows if r["name"].casefold().endswith("." + query)]
+    return hits or [r for r in rows if query in r["name"].casefold()]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("query", help="e.g. vrNodeService.findNode, vrdNode.isNull, getSelectedNodes")
+    p.add_argument("--api", choices=["v1", "v2", "all"], default="all")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--members", action="store_true", help="list declared members of a class or module")
+    group.add_argument("--examples", action="store_true", help="find code in examples and plugins")
+    group.add_argument("--detail", action="store_true", help="include original documentation")
+    p.add_argument("--limit", type=int, default=15)
+    p.add_argument("--json", action="store_true", help="emit JSON lines")
+    args = p.parse_args()
+    if args.limit < 1 or not args.query.strip():
+        p.error("Pass a search term and a positive limit.")
+    if args.examples:
+        found = []
+        for folder, pattern in [("plugins", "*.py"), ("examples", "*.md")]:
+            for f in sorted((ROOT / folder).rglob(pattern)):
+                for line, code in enumerate(f.read_text(encoding="utf8", errors="replace").splitlines(), 1):
+                    if args.query.casefold() in code.casefold():
+                        found.append(dict(file=f.relative_to(ROOT).as_posix(), line=line, text=code.strip()))
+    else:
+        found = search(args.query, args.api, args.members)
+    if not found:
+        print("No matches. Check API_MAP.md or search docs/ for related terms.", file=sys.stderr)
+        return 1
+    for r in found[:args.limit]:
+        if args.detail:
+            excerpt = read(r["file"]).splitlines()[r["line"]-1:r["end"]]
+            r["text"] = "\n".join(line for line in excerpt if line.strip())
+        if args.json:
+            print(json.dumps(r, ensure_ascii=False))
+            continue
+        loc = "{}:{}".format(r["file"], r["line"])
+        if args.examples:
+            print(loc, r["text"])
+            continue
+        suffix = r["signature"].partition("(")
+        label = r["name"] + suffix[1] + suffix[2]
+        if "returns" in r:
+            label += " -> " + r["returns"]
+        if "base" in r:
+            label += " (inherits " + r["base"] + ")"
+        if r.get("deprecated"):
+            label += " [deprecated]"
+        print("[{} {}] {}  {}".format(r["api"], r["kind"], label, loc))
+        if args.detail:
+            print(r["text"], end="\n\n")
+    if len(found) > args.limit:
+        print("Showing {} of {}. Use --limit for more.".format(args.limit, len(found)), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
