@@ -419,6 +419,19 @@ def main():
             assert all((manager.APP/"tools"/f).is_file() for f in ("lookup.py","GUIDE.md","MAC.md"))
             assert (manager.APP/"compare.py").is_file()
             assert manager.Book(root,"2026").context.get_ca_certs()
+            src = root/"VREDTest"
+            docs = src/"doc/_sources"
+            docs.mkdir(parents=True)
+            (src/"autodesk_VRED.swidtag").write_text(
+                '<SoftwareIdentity version="1"><Meta colloquialVersion="2026.2"/></SoftwareIdentity>',
+                encoding="utf8")
+            (docs/"class_Test.rst.txt").write_text(
+                ".. py:class:: Test\n\n.. py:method:: Test.lookup(a)\n", encoding="utf8")
+            assert manager.snapshot(root,src) == "2026.2"
+            perform(root,"pack",())
+            window.refresh()
+            assert "Test.lookup(a)" in search(root,"2026.2","Test.lookup")
+            assert (root/"VRED-API-Mac.zip").is_file()
             window.close()
         return 0
     try:

@@ -29,7 +29,12 @@ codesign --verify --deep --strict --verbose=2 "$bundle"
 # A smoke test of the frozen executable with no host Python available on PATH.
 env -u PYTHONPATH -u PYTHONHOME PATH=/usr/bin:/bin "$bundle/Contents/MacOS/$name" --smoke-test
 arch=$(uname -m)
-lipo -verify_arch "$arch" "$bundle/Contents/MacOS/$name"
+lipo "$bundle/Contents/MacOS/$name" -verify_arch "$arch"
 zip="dist/VRED-API-Manager-macOS-$arch.zip"
 ditto -c -k --sequesterRsrc --keepParent "$bundle" "$zip"
+check=$(mktemp -d)
+ditto -x -k "$zip" "$check"
+codesign --verify --deep --strict "$check/$name.app"
+env -u PYTHONPATH -u PYTHONHOME QT_QPA_PLATFORM=cocoa PATH=/usr/bin:/bin \
+    "$check/$name.app/Contents/MacOS/$name" --smoke-test
 (cd dist && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
