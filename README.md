@@ -2,6 +2,17 @@
 
 在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2026 年起的年度帮助，无需安装 VRED。
 
+## 独立 Windows 应用
+
+在 [Releases](https://github.com/RollingL/vred-api-manager/releases) 中找到 Windows x64 版本，下载 `VRED-API-Manager-Windows-x64.exe` 后双击即可。程序内置 Python、Qt 和 HTTPS 证书，首次启动需要几秒钟。无需安装依赖或运行批处理。程序未使用商业代码签名证书，下载后可根据同一发布页的 SHA-256 文件核对。
+
+- **从官网下载**　在「文档资料库」选择或输入年份，点击「下载或更新」。不需要安装 VRED。
+- **从本机提取**　选择自动识别的安装版本，点击「提取本机 API」。如果安装在其他位置，点击「选择目录…」并选中含 `doc/_sources` 的 VRED 安装根目录。安装目录内的脚本插件和 UI 也会进入本地离线包，请留意个人文件。
+- **查询和对比**　在「查询 API」搜索方法或类型。收录至少两个版本后，选择「版本对比」生成 Markdown 和 JSON 报告。
+- **沿用旧资料**　将 EXE 放到旧资料库根目录，或与名为 `VRED API Manager` 的旧资料库文件夹并列。程序会查找含 `INDEX.md` 和版本快照的旧资料库。其他位置启动时默认使用 `%USERPROFILE%\VRED-API-Library`。点击「打开资料库」确认位置。升级时在原位置替换 EXE 即可，个人项目与文档保留在本机。
+
+开发者可以在 Windows x64 的 Python 3.12 虚拟环境中执行 `python -m pip install -r requirements-desktop.txt` 和 `python build_windows.py`。脚本会运行测试，在 `dist/` 生成 EXE 和 SHA-256 校验文件，并用独立进程验证启动和建库。
+
 ## 独立 Mac 应用
 
 从 [Releases](https://github.com/RollingL/vred-api-manager/releases/latest) 下载适合本机的 ZIP。Apple 芯片选择 `arm64`，Intel 选择 `x86_64`。解压后将 `VRED API Manager.app` 拖入「应用程序」，双击打开。已内置 Python 和 Qt，无需安装依赖，也无需启动终端。GitHub 的 Source code 下载项仅含源码。
@@ -40,7 +51,7 @@ python3 -I -B -X utf8 mac.py --terminal
 
 工具校验年份、产品、语言与目录，再按更新说明标记可识别的小版本。官网按年度提供资料，无法任选历史补丁。后续年度需要官网发布且页面格式仍受支持。官网版不含安装包里的 `.pyi` 类型文件、配套 UI 或 VRED 运行库。代码可在 Mac 上编写和做静态检查，实际行为仍需在目标版本 VRED 中验证。
 
-## Windows 启动方式
+## Windows 脚本版启动方式（可选）
 
 **要从 Autodesk 下载，请双击 `官网下载 VRED API.bat`。** 管理器处理 2026 年及以后的版本。要读取本机安装的文档和类型文件，仍可双击 `更新 VRED API.bat`。
 
@@ -65,7 +76,7 @@ python3 -I -B -X utf8 mac.py --terminal
 
 ## 历史和对比
 
-Mac 的资料库位于 `~/VRED-API-Library`，Windows 的资料库位于管理器目录。首次运行时按需下载。资料库结构如下。
+Mac 的资料库位于 `~/VRED-API-Library`。Windows 脚本版把资料保存在管理器目录，独立版可通过「打开资料库」确认位置。首次运行时按需下载。资料库结构如下。
 
 | 位置 | 用途 |
 | --- | --- |

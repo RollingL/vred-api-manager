@@ -47,6 +47,34 @@ class DesktopTests(unittest.TestCase):
             fetch.assert_called_once_with(self.root,"2026","latest")
             self.assertIn("2026.2",win.status.text())
 
+    @unittest.skipUnless(sys.platform=="win32","Windows installation picker")
+    def test_local_picker_and_legacy_files(self):
+        win = self.window
+        for file in ("manager.py","compare.py","README.md"):
+            (self.root/file).write_text("keep me",encoding="utf8")
+        src = fixture(self.root,"2027.2",".. py:method:: Test.selected()\n")
+        with patch("desktop.QFileDialog.getExistingDirectory",return_value=str(src)), \
+                patch.object(manager,"discover",return_value=[src]):
+            win.browse.click()
+            self.assertEqual(win.install.currentData(),str(src.resolve()))
+            win.extract.click()
+            self.wait()
+        self.assertEqual(win.table.item(0,0).text(),"2027.2")
+        for file in ("manager.py","compare.py","README.md"):
+            self.assertEqual((self.root/file).read_text("utf8"),"keep me")
+
+    def test_library_selection(self):
+        launch = self.root/"VRED API Manager.exe"
+        fallback = self.root/"VRED-API-Library"
+        self.assertEqual(manager.windows_library(launch,self.root),fallback)
+        prev = self.root/"VRED API Manager"
+        prev.mkdir()
+        src = fixture(prev,"2027.2",".. py:method:: Test.selected()\n")
+        manager.snapshot(prev,src)
+        manager.publish(prev)
+        for path in (launch,prev/"Manager.exe"):
+            self.assertEqual(manager.windows_library(path,self.root),prev.resolve())
+
     def test_library(self):
         win = self.window
         for version,method in (("2026.2","old"),("2027.2","new")):

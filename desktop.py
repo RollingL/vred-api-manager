@@ -1,4 +1,4 @@
-"""Standalone VRED API Manager for macOS. UI updates always run on the main thread."""
+"""Standalone VRED API Manager for macOS and Windows."""
 import contextlib
 import json
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QPointF, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QHeaderView,
+    QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
     QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -118,12 +118,30 @@ def search(root, version, query):
     return "\n".join(lines)
 
 
+def installations(paths):
+    result = []
+    for source in manager.discover(paths):
+        try:
+            release = manager.inspect(source)["release"]
+            if int(release.split(".")[0]) >= 2026 and (source/"doc/_sources").is_dir():
+                result.append((release,source))
+        except (OSError, ValueError):
+            continue
+    return sorted(result,key=lambda entry:tuple(map(int,entry[0].split("."))),reverse=True)
+
+
 def perform(root, kind, args):
     cfg = manager.config(root)
     target = cfg.get("target_version","latest")
     if kind == "download":
         name = manager.online_update(root, validate_year(args[0]), target)
         return f"VRED {name} 已入库，文档与离线包已更新。"
+    if kind == "local":
+        name = manager.snapshot(root,Path(args[0]))
+        if not name:
+            raise ValueError("请选择 VRED 2026 或更高版本。")
+        manager.publish(root,target)
+        return f"已核对本机 VRED {name}，资料库和离线包已更新。"
     if kind == "default":
         manager.publish(root,args[0])
         cfg["target_version"] = args[0]
@@ -205,7 +223,9 @@ class Window(QMainWindow):
             side.addWidget(nav)
         self.group.button(0).setChecked(True)
         side.addStretch()
-        side.addWidget(button("打开资料库",lambda:self.open(root),"nav"))
+        open_library = button("打开资料库",lambda:self.open(root),"nav")
+        open_library.setToolTip(str(root))
+        side.addWidget(open_library)
         side.addWidget(button("查看日志",lambda:self.open(root/"update.log"),"nav"))
         side.addWidget(label("    v"+VERSION,"small"))
         main = QVBoxLayout()
@@ -252,6 +272,16 @@ class Window(QMainWindow):
         self.year.setToolTip("可直接输入 2026 起的年份，需官网已发布。")
         self.download = button("下载或更新",lambda:self.start("download",self.year.currentText().strip()),"action")
         line(box,label("VRED 年份","section"),self.year,label("也可输入后续年份"),None,self.download)
+        if sys.platform == "win32":
+            self.install = QComboBox()
+            self.install.setMinimumWidth(167)
+            self.install.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            self.install.currentIndexChanged.connect(self.install_changed)
+            self.extract = button("提取本机 API",lambda:self.start("local",self.install.currentData()))
+            self.extract.setToolTip("提取安装包中的文档、类型文件和插件示例。安装目录中的自定义插件也会进入本地离线包。")
+            self.browse = button("选择目录…",self.select_install)
+            line(box,label("本机安装","section"),self.install,None,self.browse,self.extract)
+            self.scan_installs()
         layout.addWidget(card)
         self.count = label("本地版本","section")
         self.target = QComboBox()
@@ -277,6 +307,47 @@ class Window(QMainWindow):
         self.pack = button("重建离线包",lambda:self.start("pack"))
         self.active = label("")
         line(layout,self.active,None,self.folder,self.pack)
+
+    def install_changed(self):
+        path = self.install.currentData()
+        self.install.setToolTip(str(path) if path else "选择包含 doc/_sources 的 VRED 安装目录")
+        self.extract.setEnabled(bool(path))
+
+    def scan_installs(self):
+        self.install.clear()
+        for release,source in installations(manager.config(self.root).get("install_paths",[])):
+            self.install.addItem("VRED "+release,str(source.resolve()))
+            self.install.setItemData(self.install.count()-1,str(source),Qt.ToolTipRole)
+        if not self.install.count():
+            self.install.addItem("未找到本机安装")
+        self.install_changed()
+
+    def install_index(self,source):
+        for i in range(self.install.count()):
+            path = self.install.itemData(i)
+            if path and Path(path) == source:
+                return i
+        return -1
+
+    def select_install(self):
+        path = QFileDialog.getExistingDirectory(self,"选择 VRED 安装目录")
+        if not path:
+            return
+        source = Path(path).resolve()
+        try:
+            release = manager.inspect(source)["release"]
+            if int(release.split(".")[0]) < 2026 or not (source/"doc/_sources").is_dir():
+                raise ValueError("请选择带有 doc/_sources 文档的 VRED 2026 或更高版本安装目录。")
+            if self.install_index(source) < 0:
+                cfg = manager.config(self.root)
+                paths = cfg.setdefault("install_paths",[])
+                if str(source) not in paths:
+                    paths.append(str(source))
+                    write_atomic(self.root/"config.json",json.dumps(cfg,ensure_ascii=False,indent=2)+"\n")
+                self.scan_installs()
+            self.install.setCurrentIndex(self.install_index(source))
+        except (OSError,ValueError) as exc:
+            QMessageBox.warning(self,"无法使用此目录",str(exc))
 
     def search_page(self):
         layout = self.page("查询 API","输入方法或类名，查看本地文档中的参数、返回值与原文位置。")
@@ -427,11 +498,18 @@ def main():
                 encoding="utf8")
             (docs/"class_Test.rst.txt").write_text(
                 ".. py:class:: Test\n\n.. py:method:: Test.lookup(a)\n", encoding="utf8")
-            assert manager.snapshot(root,src) == "2026.2"
-            perform(root,"pack",())
+            perform(root,"local",(src,))
             window.refresh()
             assert "Test.lookup(a)" in search(root,"2026.2","Test.lookup")
             assert (root/"VRED-API-Mac.zip").is_file()
+            if "--check-local" in sys.argv:
+                source = Path(sys.argv[sys.argv.index("--check-local")+1]).resolve()
+                assert window.install_index(source) >= 0
+                perform(root,"local",(source,))
+                window.refresh()
+                name = versions(root)[-1]
+                assert "vrNodeService.findNode(" in search(root,name,"vrNodeService.findNode")
+                assert perform(root,"compare",("2026.2",name))
             window.close()
         return 0
     try:

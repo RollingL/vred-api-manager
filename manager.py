@@ -1,4 +1,4 @@
-"""VRED API Manager. Store macOS downloads separately from the application."""
+"""VRED API Manager. Keep user data outside the temporary executable bundle."""
 import argparse
 import hashlib
 import json
@@ -11,13 +11,26 @@ from datetime import datetime
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
-ROOT = Path.home() / "VRED-API-Library" if sys.platform == "darwin" else APP
 sys.path.insert(0, str(APP))  # support the bundled interpreter's isolated mode
 from compare import ID, compare, versions, write_atomic
 from tools.discovery import discover, inspect
 from tools.extract import extract
 from tools.online import Book, validate_year
 from tools.web_reference import convert
+
+
+def windows_library(executable, home):
+    # Avoid saving any data in PyInstaller's temporary extraction directory.
+    directory = Path(executable).resolve().parent
+    for root in (directory, directory/"VRED API Manager"):
+        if (root/"INDEX.md").is_file() and versions(root):
+            return root
+    return home/"VRED-API-Library"
+
+
+ROOT = Path.home()/"VRED-API-Library" if sys.platform=="darwin" else APP
+if sys.platform=="win32" and getattr(sys,"frozen",False):
+    ROOT = windows_library(sys.executable,Path.home())
 
 
 def digest(data):
@@ -182,7 +195,7 @@ def publish(root, requested="latest"):
             text = f"{old} → {new}　新增 {counts['added']}，未找到 {counts['removed']}，声明变化 {counts['changed']}，其中新标弃用 {counts['deprecated']}"
             print(text)
             intro.append(f"- [{text}](changes/{old}_to_{new}.md)")
-        intro += ["", "在 Mac 应用中使用「版本对比」或运行 `python3 compare.py` 比较任意两个已收录版本。", "", "## 快速查询", "",
+        intro += ["", "在应用中使用「版本对比」或运行 `python3 compare.py` 比较任意两个已收录版本。", "", "## 快速查询", "",
                   "在应用的「查询 API」中选择版本并输入 `vrNodeService.findNode`。已安装 Python 的用户也可运行以下命令。", "",
                   "```bash", f"python3 versions/{default}/lookup.py vrNodeService.findNode --detail", "```",
                   "", "## 对应版本的更新说明", "", *notes, ""]
@@ -190,7 +203,8 @@ def publish(root, requested="latest"):
         guide = (APP / "tools/GUIDE.md").read_text("utf8")
         for name in ("AGENTS.md","CLAUDE.md"):
             write_atomic(stage / name, guide)
-        if root.resolve() != APP:
+        standalone_library = root.resolve() != APP and not (root/"manager.py").is_file()
+        if standalone_library:
             write_atomic(stage / "compare.py", (APP / "compare.py").read_text("utf8"))
             write_atomic(stage / "README.md", (APP / "tools/MAC.md").read_text("utf8"))
         zip_path = stage / "VRED-API-Mac.zip"
@@ -203,7 +217,7 @@ def publish(root, requested="latest"):
                 z.writestr("VRED-API/" + f.relative_to(root).as_posix(), content)
             for f in generated:
                 z.write(f,"VRED-API/" + f.relative_to(stage).as_posix())
-            if root.resolve() == APP:
+            if not standalone_library:
                 z.write(APP / "tools/MAC.md","VRED-API/README.md")
                 z.write(APP / "compare.py","VRED-API/compare.py")
         with zipfile.ZipFile(zip_path) as z:

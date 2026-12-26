@@ -1,6 +1,6 @@
-# VRED API Manager · Mac 离线资料库
+# VRED API Manager · 离线资料库
 
-用 Codex 或 Claude Code 打开包含 [版本目录](INDEX.md) 的整个资料库。Mac 管理器默认保存在 `~/VRED-API-Library`，离线 ZIP 解压后目录为 `VRED-API`。打开 `VRED API Manager.app` 可再次选年份更新，使用「查询 API」和「版本对比」无需另外安装 Python。请将个人代码放在 `projects/` 或单独的工程目录内，避免修改 `versions/` 里的原件。
+用 Codex 或 Claude Code 打开包含 [版本目录](INDEX.md) 的整个资料库。图形版点击「打开资料库」即可定位。独立应用默认保存在用户主目录的 `VRED-API-Library`，Windows 也可沿用旧版管理器目录。离线 ZIP 解压后目录为 `VRED-API`。打开应用即可再次选年份更新，使用「查询 API」和「版本对比」无需另外安装 Python。请将个人代码放在 `projects/` 或单独的工程目录内，避免修改 `versions/` 里的原件。
 
 例如，可以这样提问：
 
