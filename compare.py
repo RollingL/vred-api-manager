@@ -44,14 +44,29 @@ def clean(value):
     return " ".join(value.split())
 
 
+TYPES = dict(integer="int", boolean="bool", string="str", Bool="bool", Int32="int",
+             Real32="float", Real64="float", double="float")
+
+
+def spelling(value, types=True):
+    """Drop differences of notation between two help releases, e.g. List[ vrdNode] or integer for int."""
+    value = re.sub(r"\[([\w.]+)\]\(#[^)]*\)", r"\1", clean(value))
+    value = re.sub(r"\s*([\[\](){},:=/])\s*", r"\1", value)
+    value = re.sub(r"\b0x[0-9a-fA-F]+\b", lambda m: str(int(m[0],16)), value)
+    value = re.sub(r"=- (?=\d)", "=-", value).replace("'", '"')
+    if types:
+        value = re.sub(r"\b(" + "|".join(TYPES) + r")\b", lambda m: TYPES[m[1]], re.sub(r"\((?:32|64)bit\)", "", value))
+    return value
+
+
 def declarations(folder):
     result = collections.defaultdict(dict)
     for line in (folder / "api.jsonl").read_text("utf8").splitlines():
         row = json.loads(line)
         key = (row["api"], row["name"])
-        signature = clean(row["signature"]).replace("=''", '=""')
-        shape = (row["kind"], signature, clean(row.get("returns", "")),
-                 row.get("base", ""), tuple((name, clean(t)) for name,t in row.get("types", [])),
+        signature = spelling(row["signature"],types=False)
+        shape = (row["kind"], signature, spelling(row.get("returns", "")),
+                 row.get("base", ""), tuple((name, spelling(t)) for name,t in row.get("types", [])),
                  row.get("deprecated", False))
         result[key][shape] = row
     return result

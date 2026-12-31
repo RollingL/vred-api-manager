@@ -16,7 +16,7 @@ from compare import ID, compare, versions, write_atomic
 from tools.discovery import discover, inspect
 from tools.extract import extract
 from tools.online import Book, validate_year
-from tools.web_reference import convert
+from tools.web_reference import CONVERTER, convert
 
 
 def windows_library(executable, home):
@@ -125,6 +125,9 @@ def web_snapshot(root, book):
             continue
         src = root / "versions" / name / "sources.json"
         if not src.is_file():
+            continue
+        # Same pages, but converted by an older release with known defects.
+        if json.loads(src.with_name("inventory.json").read_text("utf8")).get("converter",1) != CONVERTER:
             continue
         entries = json.loads(src.read_text("utf8"))
         if {item["url"]:item["sha256_html"] for item in entries.values()} == fingerprints:

@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 import manager
 import mac
 import compare
-from tools import online
+from tools import lookup, online, web_reference
 
 
 class OnlineTests(unittest.TestCase):
@@ -84,6 +84,88 @@ class OnlineTests(unittest.TestCase):
             with patch.object(book,"request") as mock:
                 book.download(key)
                 mock.assert_not_called()
+
+    def test_line_numbers_are_not_code(self):
+        # Autodesk uses both class names for the line numbers in 2026 examples.
+        for name in ("linenos","lineno"):
+            block=online.ET.fromstring(f'<div><pre><span class="{name}"> 1</span><span>root</span> = 13\n'
+                                       f'<span class="{name}"> 2</span>    <span>value</span>(root)\n</pre></div>')
+            self.assertEqual([text for _,text in web_reference.pieces(block)],["root = 13\n    value(root)"])
+
+    def test_guides(self):
+        def page(title):
+            return (f'<html><head><meta name="release" content="2027"/><meta name="language" content="ENU"/>'
+                    f'<meta name="component" content="VRED-Python-Documentation"/></head><body>'
+                    f'<div id="body-content"><h1>{title}</h1></div></body></html>').encode()
+        folder="/cloudhelp/2027/ENU/VRED-Python-Documentation/files/"
+        guide="VRED_Python_Documentation_Web_Interface.html"
+        entries=[{"ttl":"What's New","ln":folder+online.checked_path("WhatsNew.html")},
+                 {"ttl":"Python for Web Interface","ln":folder+guide},
+                 {"ttl":"Elsewhere","ln":"https://example.org/files/../secret.html"}]
+        toc=json.dumps({"books":[{"children":entries}]}).encode()
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()):
+            book=online.Book(Path(work),"2027")
+            with patch.object(book,"request",return_value=toc):
+                self.assertEqual(book.guide_links(),{guide:"Python for Web Interface"})
+            for broken in (b"<html>",b"{}",b'{"books":[{"children":[]}]}'):
+                with patch.object(book,"request",return_value=broken):
+                    self.assertEqual(book.guide_links(),{})
+            with patch.object(book,"request",side_effect=FileNotFoundError("404")):
+                self.assertEqual(book.guide_links(),{})
+            with patch.object(book,"request",side_effect=TimeoutError()),patch.object(book.stop,"wait",return_value=False):
+                with self.assertRaises(RuntimeError):
+                    book.guide_links()
+            book.guides={guide:"Python for Web Interface"}
+            book.catalog,book.examples={},{}
+            for key in [*online.PAGES,guide]:
+                book.file(key).write_bytes(page(key))
+            self.assertIn(book.url+guide,book.fingerprints())
+
+    def test_old_conversion_is_refreshed(self):
+        # The web pages are unchanged, but the snapshot was made by an earlier converter.
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()):
+            root=Path(work)
+            book=online.Book(root,"2027")
+            def convert(book,out):
+                put(out/"api.jsonl","")
+                put(out/"sources.json",json.dumps({"a":{"url":"u","sha256_html":"h"}}))
+                stats=dict(converter=web_reference.CONVERTER,docs=1,directives=0,example_blocks=0,warnings=[])
+                put(out/"inventory.json",json.dumps(stats))
+                return stats
+            put(root/"versions/2027/api.jsonl","")
+            put(root/"versions/2027/inventory.json","{}")
+            put(root/"versions/2027/sources.json",json.dumps({"a":{"url":"u","sha256_html":"h"}}))
+            with patch.object(book,"fingerprints",return_value={"u":"h"}),patch.object(manager,"convert",side_effect=convert) as run:
+                self.assertEqual(manager.web_snapshot(root,book),"2027-r2")
+                self.assertEqual(manager.web_snapshot(root,book),"2027-r2")
+                self.assertEqual(run.call_count,1)
+
+
+class LookupTests(unittest.TestCase):
+    def setUp(self):
+        d=tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        names=[("vrTypes","class"),("vrTypes.NodeType","enum"),("vrTypes.NodeType.Transform","data"),
+               ("vrTypes.Choice.All","data"),("vrTypes.Flag.All","data"),("vrBase.Mode.On","data"),
+               ("vrNode","class"),("vrNode.getName","method")]
+        put(Path(d.name)/"api.jsonl","".join(json.dumps(dict(api="v2",name=n,kind=k))+"\n" for n,k in names))
+        put(Path(d.name)/"inheritance.json",json.dumps({"vrChild":"vrNode","vrNode":"vrBase"}))
+        mock=patch.object(lookup,"ROOT",Path(d.name))
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def find(self,query,api="all"):
+        return [r["name"] for r in lookup.search(query,api,False)]
+
+    def test_enum_short_form(self):
+        self.assertEqual(self.find("vrTypes.Transform"),["vrTypes.NodeType.Transform"])
+        self.assertEqual(self.find("vrTypes.NodeType.Transform"),["vrTypes.NodeType.Transform"])
+        self.assertEqual(self.find("vrTypes.All"),["vrTypes.Choice.All","vrTypes.Flag.All"])
+        self.assertEqual(self.find("vrChild.On"),["vrBase.Mode.On"])
+        self.assertEqual(self.find("vrChild.getName"),["vrNode.getName"])
+        for missing in ("vrTypes.Missing","vrNode.Transform","vrTypes.form"):
+            self.assertEqual(self.find(missing),[])
+        self.assertEqual(self.find("vrTypes.Transform","v1"),[])
 
 
 def put(path, content):
@@ -189,6 +271,33 @@ class Tests(unittest.TestCase):
             self.assertIn("Test.overloaded(a, b, c=False)",z.read("VRED-API/changes/2090.2_to_2090.10.md").decode())
         with self.assertRaises(ValueError):
             compare.compare(self.root, self.first, "../another")
+
+    def test_compare_ignores_spelling(self):
+        old = fixture(self.root,"2093",""".. py:method:: Test.same(nodes, color=QColor(4294967295), index=- 1, format='png')
+    :type nodes: List[vrdNode]
+    :type index: Int32
+    :rtype: float (32bit)
+
+.. py:method:: Test.real(string)
+    :type string: integer
+
+.. py:method:: Test.renamed(string)
+""")
+        new = fixture(self.root,"2094",""".. py:method:: Test.same(nodes,color=QColor(0xFFFFFFFF), index=-1, format="png")
+    :type nodes: List[ vrdNode]
+    :type index: integer
+    :rtype: float
+
+.. py:method:: Test.real(string)
+    :type string: float
+
+.. py:method:: Test.renamed(str)
+""")
+        for src in (old,new):
+            manager.snapshot(self.root,src)
+        compare.compare(self.root,"2093","2094")
+        report = json.loads((self.root/"changes/2093_to_2094.json").read_text("utf8"))
+        self.assertEqual([e["name"] for e in report["changed"]],["Test.real","Test.renamed"])
 
     def test_documentation_fallback(self):
         p = self.root / "VREDTest-fallback"

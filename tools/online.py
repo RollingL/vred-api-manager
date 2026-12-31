@@ -2,6 +2,7 @@
 import concurrent.futures
 import hashlib
 import http.client
+import json
 import os
 import re
 import ssl
@@ -16,6 +17,8 @@ HOST = "help.autodesk.com"
 PREFIX = "VRED_Python_Documentation_Python_"
 PAGES = {"v1.html": "API_V1_html", "v2.html": "API_V2_html",
          "WhatsNew.html": "WhatsNew", "Examples.html": "Examples"}
+TOC = "toctree.json"
+GUIDE = re.compile(r"VRED_[A-Za-z0-9_-]+\.html")
 MAX_BYTES = 12 * 1024 * 1024
 
 
@@ -28,6 +31,8 @@ def validate_year(year):
 def checked_path(key):
     if key in PAGES:
         return PREFIX + PAGES[key] + ".html"
+    if key == TOC or GUIDE.fullmatch(key):
+        return key
     if not re.fullmatch(r"Python-(?:API-V[12]|Examples)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.html", key):
         raise ValueError("目录中的页面路径无效：" + key)
     return key
@@ -80,6 +85,7 @@ class Book:
         self.context = ssl.create_default_context()
         self.catalog = {}
         self.examples = {}
+        self.guides = {}
         self.release = self.year
         self.missing = []
         self.progress = self.cache / "pending.json"
@@ -120,11 +126,20 @@ class Book:
                 return
             except (ET.ParseError, ValueError):
                 pass
+        data = self.retrieve(key, lambda content: parse_page(content, self.year))
+        if data is None:
+            return
+        with tempfile.NamedTemporaryFile(dir=self.cache, delete=False) as f:
+            f.write(data)
+        os.replace(f.name, path)
+        self.stop.wait(.28)
+
+    def retrieve(self, key, check):
         for attempt in range(4):
             try:
                 data = self.request(key)
-                parse_page(data, self.year)
-                break
+                check(data)
+                return data
             except (FileNotFoundError, PermissionError, ssl.SSLCertVerificationError):
                 raise
             except (OSError, http.client.HTTPException, ET.ParseError, ValueError) as exc:
@@ -133,11 +148,26 @@ class Book:
                 if attempt == 3:
                     raise RuntimeError(f"下载失败 {key}　{exc}") from exc
                 if self.stop.wait(2**attempt):
-                    return
-        with tempfile.NamedTemporaryFile(dir=self.cache, delete=False) as f:
-            f.write(data)
-        os.replace(f.name, path)
-        self.stop.wait(.28)
+                    return None
+
+    def guide_links(self):
+        """Top-level articles, listed only in Autodesk's own contents file.
+
+        A missing or changed contents file must not block the API pages. A network failure still
+        stops the download, otherwise it would be saved as a new snapshot without the articles.
+        """
+        result = {}
+        known = {checked_path(key) for key in PAGES}
+        try:
+            for book in json.loads(self.retrieve(TOC, lambda content: None))["books"]:
+                for node in book["children"]:
+                    key = node["ln"].rsplit("/files/",1)[-1]
+                    if GUIDE.fullmatch(key) and key not in known:
+                        result[key] = " ".join(node["ttl"].split())
+        except (FileNotFoundError, PermissionError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            print(f"  注意　无法读取说明文章目录，继续收录 API。{exc}", flush=True)
+            return {}
+        return result
 
     def batch(self, pool, keys, title):
         if not keys:
@@ -202,6 +232,8 @@ class Book:
                     self.missing.append(guid)
             self.batch(pool,extra,"补充示例")
             self.examples.update(extra)
+            self.guides = self.guide_links()
+            self.batch(pool,self.guides,"说明文章")
         return self
 
     def complete(self):
@@ -209,4 +241,4 @@ class Book:
 
     def fingerprints(self):
         return {self.url+checked_path(k):hashlib.sha256(self.read(k)).hexdigest()
-                for k in [*PAGES,*self.catalog,*self.examples]}
+                for k in [*PAGES,*self.catalog,*self.examples,*self.guides]}

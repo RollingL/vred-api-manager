@@ -6,14 +6,21 @@ from pathlib import Path
 
 from .online import PAGES, checked_path
 
+# Raise this when the same web pages would produce different local files, so that snapshots are renewed.
+CONVERTER = 2
+
 
 def flat(e):
     return ' '.join(''.join(e.itertext()).split())
+def code(e):
+    # Line numbers are printed inside the code block and must not become part of the code.
+    if e.get('class') in ('linenos','lineno'):return ''
+    return (e.text or '')+''.join(code(child)+(child.tail or '') for child in e)
 def pieces(e):
     if e.tag in ('script','style','img') or e.get('class') in ('related-links','headerlink'):
         return
     if e.tag=='pre':
-        yield e,''.join(e.itertext()).strip('\n')
+        yield e,code(e).strip('\n')
         return
     if e.tag in ('h1','h2','h3','h4','h5','h6','th','dt','br') or not len(e):
         if flat(e):yield e,flat(e)
@@ -37,6 +44,7 @@ def pieces(e):
 def convert(book, out):
     catalog = book.catalog
     examples = book.examples
+    guides = book.guides
     sources = {}
     names = set()
     year = book.year
@@ -120,8 +128,8 @@ def convert(book, out):
                 r['deprecated']=True
             if kind in ('method','function','staticmethod','signal','attribute'):
                 params=[]
-                if ' → ' in sig:
-                    r['signature'],r['returns']=sig.split(' → ',1)
+                arrow=re.split(r' (?:→|->) ',sig,maxsplit=1)
+                if len(arrow)==2:r['signature'],r['returns']=arrow
                 for j,x in enumerate(group):
                     if x in ('Return type:', 'Return type','Returns type','Returns type:') and j+1<len(group):r['returns']=group[j+1].strip()
                     elif x.startswith('Returns: '):r['returns']=re.split(r' [—–] ', x[9:].strip())[0]
@@ -253,10 +261,17 @@ def convert(book, out):
             elif e.tag!='h1':lines.extend([s,''])
         write(path,'\n'.join(lines)+'\n')
         sample_links.append(f'- [{title}]({path})')
+    guide_links=[]
+    for key,title in sorted(guides.items(),key=lambda item:item[1].lower()):
+        name=key.removesuffix('.html').removesuffix('_html')
+        for prefix in ('VRED_Python_Documentation_','VRED_Reference_Material_'):name=name.removeprefix(prefix)
+        path='docs/guides/'+name+'.rst.txt'
+        render(key,path)
+        guide_links.append(f'- [{title}]({path})')
     write('api.jsonl',''.join(json.dumps(row,ensure_ascii=False)+'\n' for row in rows))
     dump('inheritance.json',bases)
     dump('sources.json',sources)
-    if len(sources)!=len(PAGES)+len(catalog)+len(examples):
+    if len(sources)!=len(PAGES)+len(catalog)+len(examples)+len(guides):
         raise ValueError("处理后的页面数量与官网目录不符")
     symbols={r["name"] for r in rows}
     needed={"vrNodeService.findNode","vrScenegraphService.getSelectedNodes","vrdNode.getName"}
@@ -267,6 +282,8 @@ def convert(book, out):
     warnings=["官网文档不含安装包的 .pyi 类型声明和配套 UI。"]
     if version == year:
         warnings.append("按年度收录，未确认精确补丁版本。")
+    if not guides:
+        warnings.append("未能取得官网的说明文章目录，仅收录 API 与示例。")
     if book.missing:
         warnings.append(f"示例概览中有 {len(book.missing)} 个链接不在子目录中，详见在线概览。")
     notes=f"""# VRED {version} · Autodesk Help
@@ -285,13 +302,14 @@ def convert(book, out):
         for a,title,path,count in sorted(toc,key=lambda item:item[2].lower()):
             if a==api:notes+=f"| [{title}]({path}) | {count} | [Autodesk]({sources[path]['url']}) |\n"
         notes+='\n'
+    if guide_links:notes+='## 说明文章\n\n'+'\n'.join(guide_links)+'\n\n'
     write('API_MAP.md',notes+'## 示例\n\n'+'\n'.join(sample_links)+'\n')
     stats=dict(release=version, build="", python="未核实", qt="未核实",
                identified_by=f"Autodesk Help {year} ENU", source_type="autodesk_help",
                source_index="sources.json", year=year, warnings=warnings, unmatched_examples=book.missing,
                release_notes=notes_path, docs=len(sources), example_blocks=blocks,
                v2_pages=sum(a=="v2" for a, *_ in toc), v1_pages=sum(a=="v1" for a, *_ in toc),
-               example_pages=len(examples),stub_files=0,directives=len(rows),
+               example_pages=len(examples),guide_pages=len(guides),converter=CONVERTER,stub_files=0,directives=len(rows),
                kinds=collections.Counter(r["kind"] for r in rows),summary_only=sum(1 for r in rows if r.get("summary_only")))
     dump("inventory.json",stats)
     write("lookup.py", Path(__file__).with_name("lookup.py").read_text("utf8"))

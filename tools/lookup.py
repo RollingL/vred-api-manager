@@ -22,10 +22,13 @@ def search(name, api, members):
         bases = {k.casefold(): v.casefold() for k, v in json.loads(read("inheritance.json")).items()}
         owner, symbol = query.split(".", 1)
         seen = set()
-        while owner in bases and owner not in seen and not hits:
+        while owner and owner not in seen and not hits:
             seen.add(owner)
-            owner = bases[owner]
-            hits = [r for r in rows if r["api"] == "v2" and r["name"].casefold() == owner + "." + symbol]
+            # Scripts write vrScenegraphTypes.TransformNode, the index has vrScenegraphTypes.NodeType.TransformNode.
+            hits = [r for r in rows if r["api"] == "v2" and (r["name"].casefold() == owner + "." + symbol
+                    or r["kind"] == "data" and r["name"].casefold().startswith(owner + ".")
+                    and r["name"].casefold().endswith("." + symbol))]
+            owner = bases.get(owner)
     if hits:
         return hits
     hits = [r for r in rows if r["name"].casefold().endswith("." + query)]
