@@ -198,8 +198,8 @@ def publish(root, requested="latest"):
             text = f"{old} → {new}　新增 {counts['added']}，未找到 {counts['removed']}，声明变化 {counts['changed']}，其中新标弃用 {counts['deprecated']}"
             print(text)
             intro.append(f"- [{text}](changes/{old}_to_{new}.md)")
-        intro += ["", "在应用中使用「版本对比」或运行 `python3 compare.py` 比较任意两个已收录版本。", "", "## 快速查询", "",
-                  "在应用的「查询 API」中选择版本并输入 `vrNodeService.findNode`。已安装 Python 的用户也可运行以下命令。", "",
+        intro += ["", "在应用的「对比」页查看，或运行 `python3 compare.py` 比较任意两个已收录版本。", "", "## 快速查询", "",
+                  "在应用的「查询」页选择版本并输入 `vrNodeService.findNode`。已安装 Python 的用户也可运行以下命令。", "",
                   "```bash", f"python3 versions/{default}/lookup.py vrNodeService.findNode --detail", "```",
                   "", "## 对应版本的更新说明", "", *notes, ""]
         write_atomic(stage / "INDEX.md", "\n".join(intro))
