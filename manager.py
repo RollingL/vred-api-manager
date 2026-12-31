@@ -79,7 +79,7 @@ def snapshot(root, source):
         return save_snapshot(root, stage, release)
 
 
-def save_snapshot(root, stage, release):
+def save_snapshot(root, stage, release, older=None):
     if not ID.fullmatch(release):
         raise ValueError("版本标记不正确。")
     parent = root / "versions"
@@ -94,6 +94,9 @@ def save_snapshot(root, stage, release):
         if existing.exists() and sorted(existing.read_text("utf8").splitlines()) == sorted(checks.splitlines()):
             print(f"  已收录 {name}，内容未变，跳过写入。")
             return name
+    if older and replace_snapshot(parent / older, stage):
+        print(f"  官网原文没有变化，已用改进后的索引更新 {older}。")
+        return older
     name = release
     revision = 1
     while (parent / name).exists():
@@ -102,6 +105,30 @@ def save_snapshot(root, stage, release):
     stage.rename(parent / name)
     print(f"  保存新快照 versions/{name}")
     return name
+
+
+def replace_snapshot(folder, stage):
+    """Put a better conversion of the same official pages in the place of the old one, so that projects find it."""
+    checks = (folder / "SHA256SUMS").read_text("utf8")
+    if sorted(checks.splitlines()) != sorted(manifest(folder).splitlines()):
+        return False  # Somebody changed it. Keep it and save the new one next to it.
+    old = stage.with_name("old")
+    try:
+        folder.rename(old)
+    except OSError:
+        return False  # Windows does not move a folder that is in use.
+    try:
+        stage.rename(folder)
+    except OSError:
+        old.rename(folder)
+        raise
+    return True
+
+
+def outdated(folder):
+    """Whether a snapshot of the web pages was made by an older release with known defects."""
+    stats = json.loads((folder / "inventory.json").read_text("utf8"))
+    return stats.get("source_type") == "autodesk_help" and stats.get("converter", 1) != CONVERTER
 
 
 def select_year(root):
@@ -122,17 +149,18 @@ def select_year(root):
 
 def web_snapshot(root, book):
     fingerprints = book.fingerprints()
+    older = None
     for name in reversed(versions(root)):
         if ID.fullmatch(name)[1] != book.release:
             continue
         src = root / "versions" / name / "sources.json"
         if not src.is_file():
             continue
-        # Same pages, but converted by an older release with known defects.
-        if json.loads(src.with_name("inventory.json").read_text("utf8")).get("converter",1) != CONVERTER:
-            continue
         entries = json.loads(src.read_text("utf8"))
         if {item["url"]:item["sha256_html"] for item in entries.values()} == fingerprints:
+            if outdated(src.parent):
+                older = older or name
+                continue
             print(f"  官网内容与 {name} 相同，保留已有快照。")
             return name
     with tempfile.TemporaryDirectory(dir=root,prefix=".web-") as work:
@@ -142,7 +170,7 @@ def web_snapshot(root, book):
         print(f"  {stats['docs']} 个页面，{stats['directives']} 条声明，{stats['example_blocks']} 段代码")
         for warning in stats["warnings"]:
             print("  注意　" + warning)
-        return save_snapshot(root,stage,book.release)
+        return save_snapshot(root,stage,book.release,older)
 
 
 def online_update(root, year, target):

@@ -7,8 +7,17 @@ from pathlib import Path
 from .online import PAGES
 
 # Raise this when the same web pages would produce different local files, so that snapshots are renewed.
-CONVERTER = 2
-# Typing errors in the summaries until 2025. The same pages document these functions under their real names.
+CONVERTER = 3
+# Headings of the official pages that Python would not find. The summary of the page and the other years have the right name.
+TYPOS = {"vrdEnvironmentMaterial.setilluminatevolumes": "vrdEnvironmentMaterial.setIlluminateVolumes",
+         "vrOSGWidget.setScreenSpaceAO": "vrOSGWidget.setScreenspaceAO",
+         "vrMaterialService.getMaterialsWithAllTag": "vrMaterialService.getMaterialsWithAllTags",
+         "vrdCameaNode.activate": "vrdCameraNode.activate", "vrdCameraNode.etAimConstraintSources": "vrdCameraNode.getAimConstraintSources",
+         "vrCameraNode.setUpVectorConstraintSources": "vrdCameraNode.setUpVectorConstraintSources",
+         "vrdGpuInfo1.getHasMemorySharingSupport": "vrdGPUInfo.getHasMemorySharingSupport", "vrdGpuInfo1.getName": "vrdGPUInfo.getName"}
+# "Deprecated" often follows the description. A deprecated parameter does not make the function deprecated.
+DEPRECATED = re.compile(r"(?:^|[.:]\s+)\(?Deprecated\b|\bThis (?:class|command|function|method|signal) is deprecated\b", re.I)
+# Typing errors in the summaries until 2026. The same pages document these functions under their real names.
 MISSPELLED = {"setUseExistingRelution", "etApplyMaterialsFromAssetManager", "ngetProjectionCenter"}
 # The last release listed in the help of the years without release notes for the Python API.
 LAST_RELEASE = {"2021": "2021.3", "2022": "2022.3", "2023": "2023.4"}
@@ -109,6 +118,7 @@ def convert(book, out):
         return lines,markers
 
     rows=[]
+    corrected=set()
     bases={}
     toc=[]
     def v2_file(key):
@@ -154,9 +164,14 @@ def convert(book, out):
         enum=''
         def add(name,kind,sig,i,end):
             group=lines[i+1:end]
+            if name in TYPOS:
+                name=TYPOS[name]
+                short,bracket,rest=sig.partition('(')
+                sig=(name if '.' in short else name.split('.')[-1])+bracket+rest
+                corrected.add(name)
             r=dict(api=api,name=name,kind=kind,signature=sig,file=path,line=i+1,end=end)
             if name in bases:r['base']=bases[name]
-            if '(Deprecated)' in title or any(re.match(r'^\(?Deprecated\b',x,re.I) for x in [lines[i],*group[:4]]):
+            if '(Deprecated)' in title or any(DEPRECATED.search(x) for x in [lines[i],*group[:4]]):
                 r['deprecated']=True
             if kind in ('method','function','staticmethod','signal','attribute'):
                 params=[]
@@ -181,13 +196,15 @@ def convert(book, out):
         summaries={}
         if not v2 and legacy:
             summaryset=set()
-            for tr in book.page(key).findall(".//table/tr"):
+            for tr in book.page(key).iter("tr"):
                 cells=tr.findall("td")
                 if not cells or len(cells)<2:continue
                 summaryset.update(s for _,s in pieces(cells[-1]))
+            for li in book.page(key).iter("li"):  # Some modules of 2026 list their functions instead.
+                if li.find("./a[@class='reference internal']") is not None:summaryset.add(flat(li))
             for idx,s in enumerate(lines):
                 if s not in summaryset:continue
-                match=re.match(r'^(\w+)\s*(\(.*?\))(?=$| →'+('| [A-Z]' if before_2026 else '')+')',s)
+                match=re.match(r'^(\w+)\s*(\(.*?\))(?=$| →| ?[A-Z])',s)  # The description may follow on the same line.
                 if match and match[1]!='__init__':
                     summaries.setdefault(match[1],(idx,match[1]+match[2]))
         for index,(i,e,raw) in enumerate(marks):
@@ -258,14 +275,15 @@ def convert(book, out):
         if before_2026 and v2 and len(lines)>3 and not any(r['kind']=='class' and r['name']==owner for r in rows[start:]):
             add(owner,'class',owner,2,marks[0][0] if marks else len(lines))
         indexed={r['name'] for r in rows[start:]}
-        if v2 and 'Summary' in lines and (not legacy or owner in ('vrUndoService','vrdWebEngine','vrdMaterial','vrdRayFile') or before_2026):
+        # In 2026 the page of this class repeats another one, so its functions are not those of the class.
+        if v2 and 'Summary' in lines and not (year=='2026' and owner=='vrdAimConstraintNode'):
             summary_start=lines.index('Summary')+1
             for idx in range(summary_start,len(lines)):
                 val=lines[idx]
                 if val in ('Functions','Signals','Instance Variables'):break
-                if not re.fullmatch(r'\w+\([^()]*\)(?: → '+(r'[\w.\[\], ]+' if before_2026 else r'[\w.]+')+')?',val):continue
+                if not re.fullmatch(r'\w+\([^()]*\)(?: → '+(r'[\w.\[\], ]+' if legacy else r'[\w.]+')+')?',val):continue
                 keyname=owner+'.'+val.split('(')[0]
-                if before_2026 and keyname.split('.')[-1] in MISSPELLED:continue
+                if legacy and keyname.split('.')[-1] in MISSPELLED:continue
                 if keyname not in indexed:
                     add(keyname,'signal' if 'Signals:' in lines[summary_start:idx] else 'method',owner+'.'+val,idx,idx+1)
                     rows[-1]['summary_only']=True
@@ -280,6 +298,19 @@ def convert(book, out):
                 if name not in indexed and member!=owner.split('.')[-1] and not member.startswith('__'):
                     add(name,'method',sig,i,i+1)
                     rows[-1]['summary_only']=True
+        if not v2 and not isclass:
+            # Constants stand in the summary only. A few functions stand there without parentheses.
+            plain={next(pieces(td[-1]),(None,''))[1] for td in (tr.findall('td') for tr in book.page(key).iter('tr')) if len(td)>1}
+            indexed={r['name'] for r in rows[start:]}
+            constants=False
+            for i,s in enumerate(lines):
+                value=re.fullmatch(r'>?(\w+) = (-?[\w.]+),?',s) if constants else None
+                constants=bool(value) or s.rstrip(':')=='Variables'
+                name=re.sub(r'^_AO_','VR_AO_',value[1]) if value else s  # One name is cut off on the page.
+                if owner+'.'+name in indexed or name==owner or name.startswith('__') or not (value or s in plain and s.isidentifier()):continue
+                indexed.add(owner+'.'+name)
+                add(owner+'.'+name,'attribute' if value else 'method',name+' = '+value[2] if value else s,i,i+1 if value else i+2)
+                rows[-1]['summary_only']=True
         toc.append((api,title+(' (class)' if isclass else ''),path,len(rows)-start))
 
     for key,title in catalog.items():index(key,title)
@@ -343,6 +374,8 @@ def convert(book, out):
         notes+="\n2026 年帮助中个别标题与正文不符，包括 vrdAimConstraintNode、vrdGPUInfo 和 vrVariantSetPtr。插件入口请使用宿主注入的服务，避免显式导入服务单例。\n"
     if year=="2022":
         notes+="\n官网 2022 年目录里 vrdCameraCollider 的链接指向了 vrdCameraNode，因此缺少这个类的页面。查不到不代表 2022 没有它，2021 和 2023 都有收录。\n"
+    if corrected:
+        notes+="\n官网把以下名称的标题写错了，索引已按同页摘要和其他年度改正，请以索引为准：\n"+"、".join(sorted(corrected))+"。\n"
     notes+="\n"
     for api,head in [('v2','API v2'),('v1','API v1')]:
         notes+=f'## {head}\n\n| 页面 | 声明数 | 来源 |\n|---|---:|---|\n'

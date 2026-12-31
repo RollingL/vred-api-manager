@@ -585,14 +585,17 @@ class LibraryPage(QWidget):
         for offer in self.official:
             local = [ID.fullmatch(n)[1] for n in names if n.split(".")[0].split("-")[0] == offer["year"]]
             here = offer["release"] in local
-            get = button("检查内容变化" if here else "更新" if local else "下载",
-                         lambda year=offer["year"]: self.window_.start("download", year), "quiet" if here else "action",
+            # The text is the same, but this release of the app reads more interfaces from it.
+            better = here and all(manager.outdated(self.root/"versions"/n) for n in names if ID.fullmatch(n)[1] == offer["release"])
+            get = button("更新索引" if better else "检查内容变化" if here else "更新" if local else "下载",
+                         lambda year=offer["year"]: self.window_.start("download", year), "quiet" if here and not better else "action",
+                         "重新整理同一份官网文档，补上以前查不到的接口" if better else
                          "官网有时会改正文档而不改版本号。有变化才会保存新的一份，旧的保留" if here else "")
             self.downloads[offer["year"]] = get
             date = f"官网更新于 {offer['updated']}" if offer["updated"] else ""
             covers = f"包含 {'、'.join(offer['releases'])} 的全部更新" if len(offer["releases"]) > 1 else ""
             if here:  # One line is enough, so that the versions on this computer stay in view.
-                state, more = "，".join(filter(None, ("已下载", date))), ""
+                state, more = "，".join(filter(None, ("已下载，索引可以更完整" if better else "已下载", date))), ""
             else:
                 state = f"你有 {local[-1]}，可以更新" if local else "还没有下载"
                 more = "，".join(filter(None, (date, covers)))

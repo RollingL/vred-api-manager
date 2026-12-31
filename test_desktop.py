@@ -1,4 +1,5 @@
 """Run with QT_QPA_PLATFORM=offscreen. Uses an isolated, synthetic library."""
+import json
 import os
 import sys
 import tempfile
@@ -144,6 +145,11 @@ class DesktopTests(unittest.TestCase):
         win.refresh()
         self.assertEqual(page.downloads["2027"].text(),"更新")
         self.assertEqual(page.downloads["2026"].text(),"检查内容变化")
+        # Made from the web pages by an earlier release of the app that read fewer interfaces from them.
+        file = self.root/"versions/2026.2/inventory.json"
+        file.write_text(json.dumps({**json.loads(file.read_text("utf8")),"source_type":"autodesk_help","converter":2}),"utf8")
+        page.show_official(OFFERS)
+        self.assertEqual(page.downloads["2026"].text(),"更新索引")
         with patch.object(manager,"online_update",return_value="2027.2") as fetch:
             page.downloads["2027"].click()
             self.wait()

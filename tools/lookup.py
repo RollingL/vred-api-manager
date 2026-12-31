@@ -1,6 +1,7 @@
 """Search local VRED API documentation. Uses only Python's standard library."""
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -84,8 +85,8 @@ def main():
         if args.examples:
             print(loc, r["text"])
             continue
-        suffix = r["signature"].partition("(")
-        label = r["name"] + suffix[1] + suffix[2]
+        rest = re.search(r"\(.*| = .*", r["signature"])  # The parameters, or the value of a constant.
+        label = r["name"] + (rest[0] if rest else "")
         if "returns" in r:
             label += " -> " + r["returns"]
         if "base" in r:

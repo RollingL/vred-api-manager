@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 REPO = "RollingL/vred-api-manager"
 RELEASES = f"https://github.com/{REPO}/releases"
 BASE = f"https://api.github.com/repos/{REPO}/releases"

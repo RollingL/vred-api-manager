@@ -104,6 +104,60 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(names,["vrCameraTypes","vrCameraTypes.VanishingLinesType","vrCameraTypes.VanishingLinesType.XYZ",
             "vrCameraTypes.VanishingLinesType.XY","vrCameraTypes.Mode","vrCameraTypes.Mode.OnGeometry"])
 
+    def test_wrong_headings_and_deprecation_of_the_official_pages(self):
+        def html(body):
+            return ('<html><head><meta name="release" content="2025"/><meta name="language" content="ENU"/>'
+                    f'<meta name="component" content="VRED-Basics"/></head><body><div id="body-content">{body}</div></body></html>').encode()
+        key="Python-API-V2/VRED_Python_Documentation_Python_API_V2_class_vrdCameraNode_html.html"
+        with tempfile.TemporaryDirectory() as work:
+            book=online.Book(Path(work),"2025")
+            book.catalog={key:"vrdCameraNode"}
+            for page in book.pages:
+                book.file(page).write_bytes(html("<h1>Overview</h1>"))
+            book.file(key).write_bytes(html("<h1>vrdCameraNode</h1><h3>class vrdCameraNode()</h3><h3>Functions</h3>"
+                "<h4>vrdCameaNode.activate()</h4><p>Activates it. (Deprecated, use another one).</p>"
+                "<h4>vrdCameraNode.etAimConstraintSources()</h4><p>This command is deprecated and does nothing.</p>"
+                "<h4>vrdCameraNode.setMode(mode)</h4><p>Replaces the deprecated setOld. This parameter is deprecated.</p>"))
+            out=Path(work)/"out"
+            with self.assertRaises(ValueError):  # Far too few declarations for a real year.
+                web_reference.convert(book,out)
+            rows=[json.loads(line) for line in (out/"api.jsonl").read_text("utf8").splitlines()]
+        self.assertEqual([(r["signature"],r.get("deprecated",False)) for r in rows],[("vrdCameraNode",False),
+            ("vrdCameraNode.activate()",True),("vrdCameraNode.getAimConstraintSources()",True),("vrdCameraNode.setMode(mode)",False)])
+        self.assertEqual(rows[2]["name"],"vrdCameraNode.getAimConstraintSources")
+
+    def test_interfaces_that_only_the_summary_names(self):
+        def html(body):
+            return ('<html><head><meta name="release" content="2026"/><meta name="language" content="ENU"/>'
+                    f'<meta name="component" content="VRED-Python-Documentation"/></head><body><div id="body-content">{body}</div></body></html>').encode()
+        def rows(*cells):
+            return "".join(f"<tr><td> </td><td>{cell}</td></tr>" for cell in cells)
+        folder="Python-API-V%s/VRED_Python_Documentation_Python_API_V%s_"
+        v1=folder%(1,1)+"vrOptimize_module_html.html"
+        v2=folder%(2,2)+"class_vrdFog_html.html"
+        with tempfile.TemporaryDirectory() as work:
+            book=online.Book(Path(work),"2026")
+            book.catalog={v1:"vrOptimize",v2:"vrdFog"}
+            for page in book.pages:
+                book.file(page).write_bytes(html("<h1>Overview</h1>"))
+            book.file(v1).write_bytes(html("<h1>vrOptimize</h1><h3>Functions</h3><table><tbody>"
+                +rows("cleanUp()Removes empty groups.","merge(node)<br/>Merges it.","startCluster<br/>DEPRECATED. Starts it.")
+                +"</tbody></table><ul><li><a class='reference internal' href='#x'><span>share(state)</span></a></li></ul>"
+                "<h3>Variables</h3><table>"+rows("CleanUp = 8","&gt;Strips = 128,","_AO_WEIGHTING = 0")+"</table>"
+                "<h3>Details</h3><p>mode is one of:</p><ul><li>Fast = 1</li></ul>"))
+            book.file(v2).write_bytes(html("<h1>vrdFog</h1><h3>class vrdFog</h3><h3>Summary</h3>"
+                "<p>getColor() → QColor</p><p>ngetProjectionCenter()</p><h3>Functions</h3><h4>vrdFog.setColor(c)</h4>"))
+            out=Path(work)/"out"
+            with self.assertRaises(ValueError):  # Far too few declarations for a real year.
+                web_reference.convert(book,out)
+            found={r["name"]:r for r in map(json.loads,(out/"api.jsonl").read_text("utf8").splitlines())}
+        self.assertEqual({name:r["signature"] for name,r in found.items() if r["api"]=="v1"},{
+            "vrOptimize.cleanUp":"cleanUp()","vrOptimize.merge":"merge(node)","vrOptimize.share":"share(state)",
+            "vrOptimize.startCluster":"startCluster","vrOptimize.CleanUp":"CleanUp = 8","vrOptimize.Strips":"Strips = 128",
+            "vrOptimize.VR_AO_WEIGHTING":"VR_AO_WEIGHTING = 0"})
+        self.assertTrue(found["vrOptimize.startCluster"]["deprecated"])
+        self.assertEqual([name for name,r in found.items() if r["api"]=="v2"],["vrdFog","vrdFog.setColor","vrdFog.getColor"])
+
     def test_missing_year_keeps_archive(self):
         with tempfile.TemporaryDirectory() as work:
             root=Path(work)
@@ -196,16 +250,29 @@ class OnlineTests(unittest.TestCase):
             def convert(book,out):
                 put(out/"api.jsonl","")
                 put(out/"sources.json",json.dumps({"a":{"url":"u","sha256_html":"h"}}))
-                stats=dict(converter=web_reference.CONVERTER,docs=1,directives=0,example_blocks=0,warnings=[])
+                stats=dict(source_type="autodesk_help",converter=web_reference.CONVERTER,docs=1,directives=0,example_blocks=0,warnings=[])
                 put(out/"inventory.json",json.dumps(stats))
                 return stats
-            put(root/"versions/2027/api.jsonl","")
-            put(root/"versions/2027/inventory.json","{}")
-            put(root/"versions/2027/sources.json",json.dumps({"a":{"url":"u","sha256_html":"h"}}))
+            old=root/"versions/2027"
+            put(old/"api.jsonl","")
+            put(old/"inventory.json",json.dumps({"source_type":"autodesk_help"}))
+            put(old/"sources.json",json.dumps({"a":{"url":"u","sha256_html":"h"}}))
+            put(old/"SHA256SUMS",manager.manifest(old))
             with patch.object(book,"fingerprints",return_value={"u":"h"}),patch.object(manager,"convert",side_effect=convert) as run:
-                self.assertEqual(manager.web_snapshot(root,book),"2027-r2")
-                self.assertEqual(manager.web_snapshot(root,book),"2027-r2")
+                # Projects point to the folder, so the better index takes its place.
+                self.assertTrue(manager.outdated(old))
+                self.assertEqual(manager.web_snapshot(root,book),"2027")
+                self.assertFalse(manager.outdated(old))
+                self.assertEqual((old/"SHA256SUMS").read_text("utf8"),manager.manifest(old))
+                self.assertEqual(manager.web_snapshot(root,book),"2027")
                 self.assertEqual(run.call_count,1)
+                self.assertEqual([p.name for p in root.iterdir() if p.name.startswith(".web")],[])
+                # A folder that somebody changed is kept.
+                put(old/"inventory.json",json.dumps({"source_type":"autodesk_help"}))
+                put(old/"SHA256SUMS",manager.manifest(old))
+                put(old/"api.jsonl","edited by hand")
+                self.assertEqual(manager.web_snapshot(root,book),"2027-r2")
+                self.assertEqual((old/"api.jsonl").read_text("utf8"),"edited by hand")
 
 
 class LookupTests(unittest.TestCase):
@@ -308,6 +375,27 @@ class AddedTests(unittest.TestCase):
         self.assertEqual({name:release for (_,name),release in found["2027.2"]["changed"].items()},{"vrImageService.loadImage":"2027.2"})
         # Without the year before, nobody can say what is new.
         self.assertEqual(added.added(self.root,["2027.2"]),{})
+
+    def test_styles_of_the_release_notes(self):
+        known={("v1","vrOSGWidget.isIdle"),("v1","vrCamera.showLines"),("v2","vrUndoService"),("v2","vrUndoService.cleared"),
+               ("v2","vrCameraTypes"),("v2","vrCameraTypes.Response"),("v2","vrCameraTypes.Response.AgX"),
+               ("v2","vrMaterialTypes"),("v2","vrMaterialTypes.MaterialType"),("v2","vrMaterialTypes.MaterialType.MDL")}
+        found=added.mentions("""What's New in API v1 and v2 2025.1
+API V1
+We added these functions to the following classes in 2025.1:
+vrCamera added showLines
+vrOSGWidget
+isIdle
+API V2
+vrCameraTypes:
+New in the Response Enum:
+Response.AgX
+vrMaterialTypes.MDL
+Added the cleared signal to vrUndoService.
+""",known)["2025.1"]
+        for key in (("v1","vrOSGWidget.isIdle"),("v1","vrCamera.showLines"),("v2","vrUndoService.cleared"),
+                    ("v2","vrCameraTypes.Response.AgX"),("v2","vrMaterialTypes.MaterialType.MDL")):
+            self.assertTrue(found.get(key),key)
 
     def test_lookup_shows_them(self):
         self.assertIn("[new in 2027.2]",self.lookup("vrGUIService.getIcon"))

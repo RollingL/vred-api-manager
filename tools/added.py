@@ -49,14 +49,26 @@ def mentions(text, known):
         if not PLAIN.match(line):
             new = here  # A sentence or heading, which also speaks for the names below it.
         # Parameters and return types name other classes, which are not the subject of the line.
-        for word in WORD.findall(re.sub(r"(?<=\w)\([^()]*\)|→.*", "", line)):
+        words = WORD.findall(re.sub(r"(?<=\w)\([^()]*\)|→.*", "", line))
+        named = {word for word in words if word.startswith("vr") and any((side, word) in owners for side in ("v1", "v2"))}
+        if len(named) == 1 and not PLAIN.match(line):  # "Added the cleared signal to vrUndoService" names the class last.
+            owner, group, heads = named.pop(), "", None
+        for word in words:
             for side in (api, "v1" if api == "v2" else "v2"):
                 inside = {(side, word)} if (side, word) in known else ()
                 if inside and "." not in word:
                     owner, group = word, ""
                     heads = (side, word), found.get((side, word), False)
+                elif not inside and "." not in word and word.startswith("vr") and (side, word) in owners:
+                    owner, group, heads = word, "", None  # A module of v1 has no entry of its own.
+                    break
                 if not inside:
-                    inside = owners.get((side, group), {}).get(word) or owners.get((side, owner), {}).get(word) or ()
+                    first, _, last = word.rpartition(".")
+                    for holder in (group, owner, first):  # Also CameraSensorResponse.AgX and vrMaterialTypes.MDL.
+                        inside = {key for key in owners.get((side, holder), {}).get(last, ())
+                                  if holder == first or key[1].endswith("." + word)}
+                        if inside:
+                            break
                     if inside and heads:
                         found[heads[0]], heads = heads[1], None  # The class only heads the list of its new members.
                     if len(inside) == 1 and next(iter(inside)) in owners:
