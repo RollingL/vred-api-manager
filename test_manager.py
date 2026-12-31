@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 import manager
 import mac
 import compare
-from tools import lookup, online, web_reference
+from tools import added, lookup, online, web_reference
 
 
 class OnlineTests(unittest.TestCase):
@@ -239,11 +240,98 @@ def put(path, content):
     path.write_text(content, encoding="utf8")
 
 
+NOTES = """What's New in API v1 and v2 2027.2
+API V2
+New functions, classes and types
+vrPluginService
+vrGUIService.getIcon(name) → QIcon
+We've updated the description of the following functions:
+vrGUIService
+getOld
+Added overload vrImageService.loadImage(image, path) → vrdImage.
+What's New in API v1 and v2 2027.1
+API V2
+Added the following functions to these classes:
+vrGUIService
+getFirst
+vrTypes
+new values in Mode (new sub-class):
+Fast
+What's New in API v1 and v2 2026.2
+Added the following functions to these classes:
+vrGUIService
+getOld
+"""
+
+
+def two_years(root):
+    def source(version, **pages):
+        folder = fixture(root, version, "")
+        for owner, body in pages.items():
+            put(folder/f"doc/_sources/class_{owner}.rst.txt", f".. py:class:: {owner}\n\nSummary\n=======\n\n" + "".join(
+                f".. py:{'method' if '(' in name else 'attribute' if '.' in name else 'class'}:: {owner}.{name}\n\n" for name in body))
+        return folder
+    old = source("2026.2", vrGUIService=["getOld()"], vrImageService=["loadImage(path)"], vrTypes=[])
+    new = source("2027.2", vrGUIService=["getOld()","getIcon(name)","getFirst()","getSilent()"], vrPluginService=["reload()"],
+                 vrImageService=["loadImage(path)","loadImage(image, path)"], vrTypes=["Mode","Mode.Fast"])
+    put(new/"doc/_sources/whatsnew/whatsnew20272.rst.txt", NOTES)
+    return [manager.snapshot(root, folder) for folder in (old, new)]
+
+
 def fixture(root, version, body):
     p = root / ("VREDTest-" + version)
     put(p / "autodesk_VRED.swidtag", f'<SoftwareIdentity version="1"><Meta colloquialVersion="{version}"/></SoftwareIdentity>')
     put(p / "doc/_sources/class_Test.rst.txt", ".. py:class:: Test\n\nSummary\n=======\n\n" + body)
     return p
+
+
+class AddedTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.log = io.StringIO()
+        with contextlib.redirect_stdout(self.log):
+            two_years(self.root)
+            manager.publish(self.root)
+
+    def lookup(self, *args):
+        run = subprocess.run([sys.executable,"-I","-B","-X","utf8",str(self.root/"versions/2027.2/lookup.py"),*args],capture_output=True,encoding="utf8")
+        return run.stdout
+
+    def test_releases(self):
+        found = added.added(self.root,["2026.2","2027.2"])
+        self.assertEqual(list(found),["2027.2"])
+        self.assertEqual({name:release for (_,name),release in found["2027.2"]["new"].items()},{
+            "vrPluginService":"2027.2","vrPluginService.reload":"2027.2","vrGUIService.getIcon":"2027.2",
+            "vrGUIService.getFirst":"2027.1","vrTypes.Mode":"2027.1","vrTypes.Mode.Fast":"2027.1","vrGUIService.getSilent":"?"})
+        self.assertEqual({name:release for (_,name),release in found["2027.2"]["changed"].items()},{"vrImageService.loadImage":"2027.2"})
+        # Without the year before, nobody can say what is new.
+        self.assertEqual(added.added(self.root,["2027.2"]),{})
+
+    def test_lookup_shows_them(self):
+        self.assertIn("[new in 2027.2]",self.lookup("vrGUIService.getIcon"))
+        self.assertIn("[new in unknown release, not in the 2026.2 docs]",self.lookup("vrGUIService.getSilent"))
+        self.assertIn("changed in 2027.2]",self.lookup("vrImageService.loadImage"))
+        self.assertNotIn("[",self.lookup("vrGUIService.getOld").split("]",1)[1])
+        self.assertEqual(json.loads(self.lookup("vrGUIService.getFirst","--json"))["new_in"],"2027.1")
+        (self.root/"changes/new_in_2027.2.json").unlink()
+        self.assertIn("vrGUIService.getIcon",self.lookup("vrGUIService.getIcon"))
+
+    def test_older_snapshots_get_the_current_lookup(self):
+        folder = self.root/"versions/2027.2"
+        docs = {p:p.read_bytes() for p in folder.rglob("*") if p.is_file() and p.name not in ("lookup.py","SHA256SUMS")}
+        put(folder/"lookup.py","print('old tool')\n")
+        put(folder/"SHA256SUMS",manager.manifest(folder))
+        with contextlib.redirect_stdout(self.log):
+            manager.publish(self.root)
+        self.assertIn("[new in 2027.2]",self.lookup("vrGUIService.getIcon"))
+        self.assertEqual((folder/"SHA256SUMS").read_text("utf8"),manager.manifest(folder))
+        self.assertEqual({p:p.read_bytes() for p in docs},docs)
+        put(folder/"lookup.py","print('edited by hand')\n")
+        with contextlib.redirect_stdout(self.log),self.assertRaises(ValueError):
+            manager.publish(self.root)
+        self.assertEqual((folder/"lookup.py").read_text("utf8"),"print('edited by hand')\n")
 
 
 class Tests(unittest.TestCase):

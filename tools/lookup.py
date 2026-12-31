@@ -11,6 +11,12 @@ def read(name):
     return (ROOT / name).read_text(encoding="utf8")
 
 
+def marks():
+    """Which interfaces the release notes of the same year added or changed. Written by the manager."""
+    path = ROOT.parent.parent / "changes" / ("new_in_" + ROOT.name + ".json")
+    return json.loads(path.read_text(encoding="utf8")) if path.is_file() else {}
+
+
 def search(name, api, members):
     query = name.casefold().strip().removesuffix("()")
     rows = [json.loads(line) for line in read("api.jsonl").splitlines()]
@@ -60,7 +66,14 @@ def main():
     if not found:
         print("No matches. Check API_MAP.md or search docs/ for related terms.", file=sys.stderr)
         return 1
+    news = {} if args.examples else marks()
     for r in found[:args.limit]:
+        new = news.get("new", {}).get(r.get("api"), {}).get(r.get("name"))
+        changed = news.get("changed", {}).get(r.get("api"), {}).get(r.get("name"))
+        if new:
+            r["new_in"] = "unknown release, not in the {} docs".format(news["previous"]) if new == "?" else new
+        if changed:
+            r["changed_in"] = changed
         if args.detail:
             excerpt = read(r["file"]).splitlines()[r["line"]-1:r["end"]]
             r["text"] = "\n".join(line for line in excerpt if line.strip())
@@ -79,6 +92,10 @@ def main():
             label += " (inherits " + r["base"] + ")"
         if r.get("deprecated"):
             label += " [deprecated]"
+        if new:
+            label += " [new in {}]".format(r["new_in"])
+        if changed:
+            label += " [parameters or overloads changed in {}]".format(changed)
         print("[{} {}] {}  {}".format(r["api"], r["kind"], label, loc))
         if args.detail:
             print(r["text"], end="\n\n")

@@ -20,6 +20,8 @@ class Entry:
     file: str = ""
     title: str = ""
     summary: str = ""
+    new: str = ""      # the release that added it, "?" when Autodesk does not say
+    changed: str = ""  # the release that changed its parameters or overloads
 
     def __post_init__(self):
         self.owner, _, self.member = self.name.rpartition(".")
@@ -216,10 +218,28 @@ class Catalog:
                 self.members.setdefault((entry.api, entry.owner), []).append(entry)
         self.articles("docs/guides", "*.txt", "guide")
         self.articles("examples", "*.md", "example")
+        news = self.folder.parent.parent/"changes"/f"new_in_{self.folder.name}.json"
+        news = json.loads(news.read_text("utf8")) if news.is_file() else {}
+        self.previous = news.get("previous", "")
         self.names = {}
         for entry in self.entries:
             if entry.api:
+                entry.new = news.get("new", {}).get(entry.api, {}).get(entry.name, "")
+                entry.changed = news.get("changed", {}).get(entry.api, {}).get(entry.name, "")
                 self.names.setdefault(entry.name.casefold(), entry)
+
+    def news(self, entry):
+        """Say in which release an interface came, for people whose VRED is older than the documentation."""
+        year = self.folder.name[:4]
+        if entry.new == "?":
+            return f"{self.previous} 的文档里没有它，官方也没有写明从 {year} 的哪个小版本开始提供。"
+        if entry.new and entry.new[:4] > year:
+            return f"按官方更新说明，它从 {entry.new} 开始提供。Autodesk 把后来的页面放进了 {year} 的文档，VRED {year} 里没有它。"
+        if entry.new:
+            return f"按官方更新说明，它从 {entry.new} 开始提供，更早的版本里没有。"
+        if entry.changed:
+            return f"按官方更新说明，{entry.changed} 改过它的参数或写法，更早的版本不一定支持下面的全部写法。"
+        return ""
 
     def lines(self, file):
         if file not in self.files:

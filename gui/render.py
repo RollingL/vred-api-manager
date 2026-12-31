@@ -93,7 +93,7 @@ def members(catalog, entry):
             continue
         rows = "".join(
             f'<tr><td width="42%" style="padding:5px 14px 5px 0"><a class="mono" href="api:{e.api}:{e.name}">{escape(e.member)}</a></td>'
-            f'<td style="padding:5px 0" class="soft">{"<span class=amber>已弃用。</span>" if e.deprecated else ""}{escape(e.summary[:180])}</td></tr>'
+            f'<td style="padding:5px 0" class="soft">{"<span class=amber>已弃用。</span>" if e.deprecated else ""}{e.new + " 新增。" if "." in e.new else ""}{escape(e.summary[:180])}</td></tr>'
             for e in listed)
         html.append(f'<p class="part">{title} <span class="soft">{len(listed)}</span></p><table width="100%" cellspacing="0">{rows}</table>')
     return "".join(html)
@@ -111,6 +111,9 @@ def entry_page(catalog, entry):
     if entry.deprecated:
         html.append(f'<table width="100%" cellspacing="0" cellpadding="10" style="margin:4px 0 12px 0" bgcolor="{colors["amber_tint"]}">'
                     '<tr><td class="amber">Autodesk 已弃用它，新脚本请找替代接口。</td></tr></table>')
+    news = catalog.news(entry)
+    if news:
+        html.append(f"<p>{escape(news)}</p>")
     base = catalog.bases.get(entry.name) if entry.kind == "class" else None
     if base:
         html.append(f'<p>继承自 {linked(base, catalog)}，也可以使用它的全部方法。</p>')

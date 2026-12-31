@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from desktop import QApplication, Window, manager, theme
-from test_manager import fixture
+from test_manager import fixture, two_years
 import updater
 from PySide6.QtCore import QSettings, Qt, QUrl
 from PySide6.QtTest import QTest
@@ -114,6 +114,20 @@ class DesktopTests(unittest.TestCase):
             self.wait()
             online.assert_called_once_with(self.root,"2026","latest")
         self.assertIn("2026.2",win.words.text())
+
+    def test_release_of_new_interfaces(self):
+        two_years(self.root)
+        manager.publish(self.root)
+        self.window.refresh()
+        page = self.window.search
+        page.find("vrGUIService.getIcon")
+        self.assertEqual(page.line(page.entry)[2],"2027.2 新增")
+        self.assertIn("从 2027.2 开始提供",page.reader.toPlainText())
+        self.assertIn("从 2027.2 开始提供",page.briefing())
+        page.find("vrGUIService.getSilent")
+        self.assertIn("没有写明从 2027 的哪个小版本",page.reader.toPlainText())
+        page.find("vrGUIService.getOld")
+        self.assertNotIn("更新说明",page.reader.toPlainText())
 
     def test_official_versions(self):
         win, page = self.window, self.window.library

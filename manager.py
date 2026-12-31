@@ -13,6 +13,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))  # support the bundled interpreter's isolated mode
 from compare import ID, compare, versions, write_atomic
+from tools import added
 from tools.discovery import discover, inspect
 from tools.extract import extract
 from tools.online import Book, validate_year
@@ -88,6 +89,7 @@ def save_snapshot(root, stage, release):
     for name in versions(root):
         if ID.fullmatch(name)[1] != release:
             continue
+        refresh_lookup(parent / name)  # A newer search tool alone is no reason for another copy.
         existing = parent / name / "SHA256SUMS"
         if existing.exists() and sorted(existing.read_text("utf8").splitlines()) == sorted(checks.splitlines()):
             print(f"  已收录 {name}，内容未变，跳过写入。")
@@ -152,6 +154,23 @@ def online_update(root, year, target):
     return name
 
 
+def refresh_lookup(folder):
+    """Give a snapshot the current search tool. The documentation itself is never touched."""
+    tool = (APP / "tools/lookup.py").read_text("utf8")
+    file, sums = folder / "lookup.py", folder / "SHA256SUMS"
+    if not file.is_file() or not sums.is_file():
+        return
+    line = digest(tool.encode()) + "  lookup.py"
+    lines = sums.read_text("utf8").splitlines()
+    if line in lines:
+        return
+    if file.read_bytes() != tool.encode():
+        if digest(file.read_bytes()) + "  lookup.py" not in lines:
+            return  # Changed by someone else. The check of the snapshot reports it.
+        write_atomic(file, tool)
+    write_atomic(sums, "\n".join(line if x.endswith("  lookup.py") else x for x in lines) + "\n")
+
+
 def publish(root, requested="latest"):
     names = versions(root)
     missing = [f.name for f in (root / "versions").glob("*") if f.is_dir() and ID.fullmatch(f.name) and f.name not in names]
@@ -169,6 +188,7 @@ def publish(root, requested="latest"):
     included = {}
     for name in reversed(names):
         folder = root / "versions" / name
+        refresh_lookup(folder)
         checks = (folder / "SHA256SUMS").read_text("utf8")
         if sorted(checks.splitlines()) != sorted(manifest(folder).splitlines()):
             raise ValueError(f"快照 {name} 的内容有变化，请移出新增文件或从备份恢复，已保留上次成功生成的 ZIP。")
@@ -198,6 +218,7 @@ def publish(root, requested="latest"):
             text = f"{old} → {new}　新增 {counts['added']}，未找到 {counts['removed']}，声明变化 {counts['changed']}，其中新标弃用 {counts['deprecated']}"
             print(text)
             intro.append(f"- [{text}](changes/{old}_to_{new}.md)")
+        added.write(root, names, stage / "changes")
         intro += ["", "在应用的「对比」页查看，或运行 `python3 compare.py` 比较任意两个已收录版本。", "", "## 快速查询", "",
                   "在应用的「查询」页选择版本并输入 `vrNodeService.findNode`。已安装 Python 的用户也可运行以下命令。", "",
                   "```bash", f"python3 versions/{default}/lookup.py vrNodeService.findNode --detail", "```",

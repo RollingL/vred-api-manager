@@ -42,6 +42,7 @@ def instructions(root, version):
     python = "python" if sys.platform == "win32" else "python3"
     return (f"VRED API 文档在 {shown_path(root)}，本项目使用 {version}。\n"
             f"写代码前先运行 {python} {shown_path(root/'versions'/version/'lookup.py')} 接口名 --detail 核对。\n"
+            "结果里的 new in 是接口开始提供的版本。目标 VRED 比它旧时，不要使用这个接口。\n"
             "查不到时再搜索 docs 文件夹，不要凭记忆编造接口。")
 
 
@@ -212,6 +213,8 @@ class SearchPage(QWidget):
         tag = render.kind(e)
         if e.deprecated:
             tag = "已弃用"
+        elif "." in e.new:
+            tag = e.new + " 新增"
         elif e.api == "v1":
             tag = "v1 " + tag
         detail = "，".join(s for s in (e.owner, e.summary) if s)
@@ -330,8 +333,7 @@ class SearchPage(QWidget):
         for r in e.rows:
             if "(" in r["signature"]:
                 lines += [render.spelled(r)]
-        if e.summary:
-            lines.append(e.summary)
+        lines += [s for s in (e.summary, self.catalog.news(e)) if s]
         at = f"，第 {e.rows[0]['line']} 行" if e.rows else ""
         lines.append(f"文档原文：{shown_path(folder/e.file)}{at}")
         return "\n".join(lines)
