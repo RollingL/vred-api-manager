@@ -587,17 +587,21 @@ class LibraryPage(QWidget):
                          lambda year=offer["year"]: self.window_.start("download", year), "quiet" if here else "action",
                          "官网有时会改正文档而不改版本号。有变化才会保存新的一份，旧的保留" if here else "")
             self.downloads[offer["year"]] = get
-            state = "已下载" if here else f"你有 {local[-1]}，可以更新" if local else "还没有下载"
-            facts = [f"官网更新于 {offer['updated']}"] if offer["updated"] else []
-            if len(offer["releases"]) > 1:
-                facts.append(f"包含 {'、'.join(offer['releases'])} 的全部更新")
+            date = f"官网更新于 {offer['updated']}" if offer["updated"] else ""
+            covers = f"包含 {'、'.join(offer['releases'])} 的全部更新" if len(offer["releases"]) > 1 else ""
+            if here:  # One line is enough, so that the versions on this computer stay in view.
+                state, more = "，".join(filter(None, ("已下载", date))), ""
+            else:
+                state = f"你有 {local[-1]}，可以更新" if local else "还没有下载"
+                more = "，".join(filter(None, (date, covers)))
             holder = QWidget()
             box = QVBoxLayout(holder)
             box.setContentsMargins(0, 4, 0, 4)
             box.setSpacing(1)
             row(box, label("VRED " + offer["release"], "offer"), label(state), None, get, spacing=12)
-            if facts:
-                box.addWidget(label("，".join(facts), wrap=True))
+            holder.setToolTip(covers)
+            if more:
+                box.addWidget(label(more, wrap=True))
             self.offers.addWidget(holder)
 
     def refresh(self, names, default):

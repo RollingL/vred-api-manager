@@ -1,6 +1,6 @@
 # VRED API Manager
 
-在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2026 年起的年度帮助，无需安装 VRED。
+在 Mac 或 Windows 上按年份下载 Autodesk VRED Python API 英文文档和示例，保存历史版本，生成可搜索的本地资料库。支持 2021 年起的年度帮助，无需安装 VRED。
 
 ## 自动检查软件更新
 
@@ -42,7 +42,7 @@
 以下步骤仅适用于脚本版。若要从源码构建图形版，请在 macOS 上使用 Python 3.12 虚拟环境，运行 `python -m pip install -r requirements-mac.txt` 和 `bash build_macos.sh`。成品位于 `dist/`。
 
 1. [下载项目 ZIP](https://github.com/RollingL/vred-api-manager/archive/refs/heads/main.zip)，解压到固定位置。若终端中 `python3 --version` 不可用或版本太低，先安装 [Python 3](https://www.python.org/downloads/macos/)。
-2. 双击 **`VRED API Manager.command`**。选择 **下载或更新 VRED 2026** 或 **下载或更新 VRED 2027**。也可选择 **输入后续年度**。下载进度显示在终端，完成后 Finder 打开资料库。
+2. 双击 **`VRED API Manager.command`**。选择 **下载或更新 VRED 2026** 或 **下载或更新 VRED 2027**。也可选择 **输入其他年度**，支持 2021 年起。下载进度显示在终端，完成后 Finder 打开资料库。
 3. 用 Codex 或 Claude Code 打开 **`~/VRED-API-Library`**。在 Finder 中按 ⇧⌘G 可直接输入该路径。先看 `INDEX.md`，根目录的 `AGENTS.md` 与 `CLAUDE.md` 提供查询指引。
 4. 再次选择同一年份即可检查官网更新。选择 **设置默认开发版本** 可以固定目标，`latest` 跟随本地最新版本。收录两份以上资料后可以选择 **对比两个版本**。每次更新会自动生成相邻版本报告。
 
@@ -67,12 +67,12 @@ python3 -I -B -X utf8 mac.py --terminal
 
 ## Windows 脚本版启动方式（可选）
 
-**要从 Autodesk 下载，请双击 `官网下载 VRED API.bat`。** 管理器处理 2026 年及以后的版本。要读取本机安装的文档和类型文件，仍可双击 `更新 VRED API.bat`。
+**要从 Autodesk 下载，请双击 `官网下载 VRED API.bat`。** 官网下载支持 2021 年及以后的年度。要读取本机安装的文档和类型文件，仍可双击 `更新 VRED API.bat`，本机提取仅支持 2026 及以后的安装。
 
 ### 只选年份，从官网下载
 
 1. Windows 电脑上解压整个工具包，双击 `官网下载 VRED API.bat`。可用任一安装的 VRED 自带的 Python 3.9+，或独立的 Python 3.9+。不需要安装目标版本的 VRED。
-2. 输入 `1` 选择 2026，`2` 选择 2027，也能直接输入四位年份。输入 `0` 或空回车退出。官网发布后续年度后，可输入对应年份尝试。未发布或网页结构不兼容时，工具会报告错误。
+2. 输入 `1` 选择 2026，`2` 选择 2027，也能直接输入 2021 起的四位年份。输入 `0` 或空回车退出。官网发布后续年度后，可输入对应年份尝试。未发布或网页结构不兼容时，工具会报告错误。
 3. 等待下载、校验、生成索引和差异报告。出现“官网下载完成”后，把同目录的 `VRED-API-Mac.zip` 复制到 Mac。此操作无须再运行本机更新。
 
 官网按年度提供英文帮助，包括接口文档、示例和说明文章（保存在 `docs/guides/`）。工具以更新说明中的最新标题标记小版本，无法单独选择历史补丁。不能核实时只标年份。官网提供接口文档和示例，未附安装版的 .pyi 和插件 UI。按页来源在各版的 sources.json，索引和注意事项见 API_MAP.md。示例只作为文字保存，不会自动运行。

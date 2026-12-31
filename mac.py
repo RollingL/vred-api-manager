@@ -28,7 +28,7 @@ end run
 YEAR_DIALOG = '''
 activate
 try
-    set reply to display dialog "输入 VRED 年份（2026 起）" default answer "" buttons {"返回", "下载"} default button "下载" cancel button "返回" with title "VRED API Manager"
+    set reply to display dialog "输入 VRED 年份（2021 起）" default answer "" buttons {"返回", "下载"} default button "下载" cancel button "返回" with title "VRED API Manager"
     return text returned of reply
 on error number -128
     return ""
@@ -92,7 +92,7 @@ def run(root, menu):
         default = manager.config(root).get("target_version","latest")
         active = names[-1] if default=="latest" and names else default
         current = f"已收录 {len(names)} 份资料，默认 {active}" if names else "选择 VRED 年份开始下载"
-        options = ["下载或更新 VRED 2027","下载或更新 VRED 2026","输入后续年度…","在 Finder 中打开资料库"]
+        options = ["下载或更新 VRED 2027","下载或更新 VRED 2026","输入其他年度…","在 Finder 中打开资料库"]
         if names:
             options.extend(["设置默认开发版本","重建目录与离线包"])
         if len(names)>1:

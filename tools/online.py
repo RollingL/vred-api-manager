@@ -21,18 +21,28 @@ PAGES = {"v1.html": "API_V1_html", "v2.html": "API_V2_html",
          "WhatsNew.html": "WhatsNew", "Examples.html": "Examples"}
 TOC = "toctree.json"
 GUIDE = re.compile(r"VRED_[A-Za-z0-9_-]+\.html")
-FIRST_YEAR = 2026
+FIRST_YEAR = 2021
+# The Python chapter was part of other help books before it became a book of its own: (component, folder).
+BOOKS = {"2021": ("VRED", "Python-Documentation/"), "2023": ("VRED-Basics", "Python-Documentation/"),
+         "2024": ("VRED-Basics", "Python-Documentation/"), "2025": ("VRED-Basics", "Python-Documentation/")}
 MAX_BYTES = 12 * 1024 * 1024
 AGENT = {"User-Agent": "VRED-API-Manager/2.0 (personal offline reference)"}
 
 
 def validate_year(year):
-    if not re.fullmatch(r"20(?:2[6-9]|[3-9][0-9])", str(year)):
-        raise ValueError("请输入 2026 或以后的四位年份，例如 2027。官网不能单独选择小版本。")
+    if not re.fullmatch(r"20(?:2[1-9]|[3-9][0-9])", str(year)):
+        raise ValueError("请输入 2021 或以后的四位年份，例如 2027。官网不能单独选择小版本。")
     return str(year)
 
 
-def checked_path(key):
+def book_pages(year):
+    """The overview pages of one year. Autodesk publishes release notes for the Python API since 2024."""
+    return [key for key in PAGES if key != "WhatsNew.html" or int(year) >= 2024]
+
+
+def checked_path(key, year=""):
+    if key == "Examples.html" and year in ("2021", "2022"):
+        return PREFIX + "Examples_html.html"
     if key in PAGES:
         return PREFIX + PAGES[key] + ".html"
     if key == TOC or GUIDE.fullmatch(key):
@@ -48,7 +58,7 @@ def parse_page(data, year):
     tree = ET.fromstring(data)
     meta = {m.get("name"): m.get("content") for m in tree.findall("./head/meta")}
     page = tree.find('.//div[@id="body-content"]')
-    if (meta.get("release") != year or meta.get("component") != "VRED-Python-Documentation"
+    if (meta.get("release") != year or meta.get("component") != component(year)
             or meta.get("language") != "ENU"
             or page is None or page.find(".//h1") is None):
         raise ValueError("官网返回的文档年份、产品或正文不匹配")
@@ -57,7 +67,7 @@ def parse_page(data, year):
 
 def children(page, parent, section):
     result = {}
-    for element in page.findall(".//li[@class='link ulchildlink']/a"):
+    for element in page.findall(".//li[@class='link ulchildlink']//a"):
         path = urljoin(parent, element.get("href", ""))
         if not path.startswith(section + "/"):
             continue
@@ -83,9 +93,13 @@ def release_from_notes(page, year):
     return (releases_in_notes(page, year) or [year])[-1]
 
 
+def component(year):
+    return BOOKS.get(year, ("VRED-Python-Documentation", ""))[0]
+
+
 def book_path(year):
-    """Where Autodesk keeps the book of one year."""
-    return f"/cloudhelp/{year}/ENU/VRED-Python-Documentation/files/"
+    """Where Autodesk keeps the Python chapter of one year."""
+    return f"/cloudhelp/{year}/ENU/{component(year)}/files/" + BOOKS.get(year, ("", ""))[1]
 
 
 def official(last=None):
@@ -97,17 +111,19 @@ def official(last=None):
     context = ssl.create_default_context()
 
     def ask(year):
+        key = "WhatsNew.html" if "WhatsNew.html" in book_pages(year) else "v2.html"
         for attempt in range(3):
             connection = http.client.HTTPSConnection(HOST, context=context, timeout=20)
             try:
-                connection.request("GET", book_path(year) + checked_path("WhatsNew.html"), headers=AGENT)
+                connection.request("GET", book_path(year) + checked_path(key, year), headers=AGENT)
                 response = connection.getresponse()
                 data = response.read(MAX_BYTES+1)
                 if response.status == 404:
                     return None
                 if response.status != 200:
                     raise OSError(f"HTTP {response.status}")
-                releases = releases_in_notes(parse_page(data, year), year) or [year]
+                page = parse_page(data, year)
+                releases = key == "WhatsNew.html" and releases_in_notes(page, year) or [year]
                 date = response.getheader("Last-Modified")
                 return dict(year=year, release=releases[-1], releases=releases,
                             updated=parsedate_to_datetime(date).strftime("%Y-%m-%d") if date else "")
@@ -128,6 +144,7 @@ def official(last=None):
 class Book:
     def __init__(self, root, year):
         self.year = validate_year(year)
+        self.pages = book_pages(self.year)
         self.base = book_path(self.year)
         self.url = "https://" + HOST + self.base
         self.cache = root / ".downloads" / self.year
@@ -142,8 +159,11 @@ class Book:
         self.progress = self.cache / "pending.json"
         self.stop = threading.Event()
 
+    def path(self, key):
+        return checked_path(key, self.year)
+
     def file(self, key):
-        return self.cache / (hashlib.sha256(checked_path(key).encode()).hexdigest() + ".html")
+        return self.cache / (hashlib.sha256(self.path(key).encode()).hexdigest() + ".html")
 
     def read(self, key):
         return self.file(key).read_bytes()
@@ -152,7 +172,9 @@ class Book:
         return parse_page(self.read(key), self.year)
 
     def request(self, key):
-        path = self.base + checked_path(key)
+        path = self.base + self.path(key)
+        if key == TOC:
+            path = path.replace("/files/" + BOOKS.get(self.year, ("", ""))[1], "/files/")
         if not getattr(self.local, "connection", None):
             self.local.connection = http.client.HTTPSConnection(HOST, context=self.context, timeout=28)
         conn = self.local.connection
@@ -161,7 +183,7 @@ class Book:
         if response.status != 200:
             conn.close()
             if response.status == 404:
-                raise FileNotFoundError(f"官网未发布或链接已更改　{self.url}{checked_path(key)}")
+                raise FileNotFoundError(f"官网未发布或链接已更改　https://{HOST}{path}")
             if response.status in (401,403):
                 raise PermissionError(f"官网拒绝访问 (HTTP {response.status})")
             raise OSError(f"HTTP {response.status}")
@@ -171,7 +193,7 @@ class Book:
         if self.stop.is_set():
             return
         path = self.file(key)
-        if self.resume and key not in PAGES and path.is_file() and path.stat().st_mtime >= self.started:
+        if self.resume and key not in self.pages and path.is_file() and path.stat().st_mtime >= self.started:
             try:
                 self.page(key)
                 return
@@ -208,13 +230,15 @@ class Book:
         stops the download, otherwise it would be saved as a new snapshot without the articles.
         """
         result = {}
-        known = {checked_path(key) for key in PAGES}
+        known = {self.path(key) for key in self.pages}
         try:
-            for book in json.loads(self.retrieve(TOC, lambda content: None))["books"]:
-                for node in book["children"]:
-                    key = node["ln"].rsplit("/files/",1)[-1]
-                    if GUIDE.fullmatch(key) and key not in known:
-                        result[key] = " ".join(node["ttl"].split())
+            todo = list(json.loads(self.retrieve(TOC, lambda content: None))["books"])
+            while todo:
+                node = todo.pop(0)
+                todo.extend(node.get("children") or [])
+                key = (node.get("ln") or "").removeprefix(self.base)
+                if GUIDE.fullmatch(key) and key not in known:
+                    result[key] = " ".join(node["ttl"].split())
         except (FileNotFoundError, PermissionError, ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"  注意　无法读取说明文章目录，继续收录 API。{exc}", flush=True)
             return {}
@@ -250,8 +274,9 @@ class Book:
                 pass
         self.progress.write_text(str(self.started), encoding="utf8")
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            self.batch(pool,PAGES,"主目录")
-            self.release = release_from_notes(self.page("WhatsNew.html"), self.year)
+            self.batch(pool,self.pages,"主目录")
+            if "WhatsNew.html" in self.pages:
+                self.release = release_from_notes(self.page("WhatsNew.html"), self.year)
             for v in ("1","2"):
                 key = "v"+v+".html"
                 refs = children(self.page(key),key,"Python-API-V"+v)
@@ -279,7 +304,7 @@ class Book:
                     continue
                 if guid.rsplit("_",1)[-1] in ("axisrotation","vertices","interpolate","turntable"):
                     extra["Python-Examples/Animations/"+guid+".html"]="".join(link.itertext()).strip()
-                else:
+                elif guid not in self.missing:
                     self.missing.append(guid)
             self.batch(pool,extra,"补充示例")
             self.examples.update(extra)
@@ -291,5 +316,5 @@ class Book:
         self.progress.unlink(missing_ok=True)
 
     def fingerprints(self):
-        return {self.url+checked_path(k):hashlib.sha256(self.read(k)).hexdigest()
-                for k in [*PAGES,*self.catalog,*self.examples,*self.guides]}
+        return {self.url+self.path(k):hashlib.sha256(self.read(k)).hexdigest()
+                for k in [*self.pages,*self.catalog,*self.examples,*self.guides]}

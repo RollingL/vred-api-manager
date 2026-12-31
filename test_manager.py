@@ -46,11 +46,12 @@ class OnlineTests(unittest.TestCase):
             self.assertTrue(menu.terminal)
 
     def test_year_selection_and_annual_release(self):
-        for year in ["2025","2019","2026.2","/2027","2027/.."]:
+        for year in ["2020","2019","2026.2","/2027","2027/.."]:
             with self.assertRaises(ValueError):
                 online.validate_year(year)
         self.assertEqual(online.validate_year("2028"),"2028")
-        with patch("builtins.input",side_effect=["2024","2"]),contextlib.redirect_stdout(io.StringIO()):
+        self.assertEqual(online.validate_year("2021"),"2021")
+        with patch("builtins.input",side_effect=["2020","2"]),contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(manager.select_year(ROOT),"2027")
         doc=online.ET.fromstring("<div><p>What's New in API v1 and v2 2027.2</p><p>What's New in API v1 and v2 2027.10</p></div>")
         self.assertEqual(online.release_from_notes(doc,"2027"),"2027.10")
@@ -64,6 +65,43 @@ class OnlineTests(unittest.TestCase):
         for key in ["../local.html","https://example.org/test.html","Python-API-V2/../a.html"]:
             with self.assertRaises(ValueError):
                 online.checked_path(key)
+
+    def test_older_years_live_in_other_books(self):
+        example="VRED_Python_Documentation_Python_Examples"
+        with tempfile.TemporaryDirectory() as work:
+            paths={y:(book.url+book.path("Examples.html"),"WhatsNew.html" in book.pages)
+                   for y in ("2021","2022","2023","2025","2026") for book in [online.Book(Path(work),y)]}
+        start="https://help.autodesk.com/cloudhelp/"
+        self.assertEqual(paths,{
+            "2021":(start+"2021/ENU/VRED/files/Python-Documentation/"+example+"_html.html",False),
+            "2022":(start+"2022/ENU/VRED-Python-Documentation/files/"+example+"_html.html",False),
+            "2023":(start+"2023/ENU/VRED-Basics/files/Python-Documentation/"+example+".html",False),
+            "2025":(start+"2025/ENU/VRED-Basics/files/Python-Documentation/"+example+".html",True),
+            "2026":(start+"2026/ENU/VRED-Python-Documentation/files/"+example+".html",True)})
+        doc=b'<html><head><meta name="release" content="2023"/><meta name="language" content="ENU"/><meta name="component" content="VRED-Basics"/></head><body><div id="body-content"><h1>API</h1></div></body></html>'
+        self.assertEqual(online.parse_page(doc,"2023").find("h1").text,"API")
+        with self.assertRaises(ValueError):
+            online.parse_page(doc.replace(b"VRED-Basics",b"VRED-Tutorials"),"2023")
+
+    def test_enum_blocks_of_older_years(self):
+        def html(body):
+            return ('<html><head><meta name="release" content="2021"/><meta name="language" content="ENU"/>'
+                    f'<meta name="component" content="VRED"/></head><body><div id="body-content">{body}</div></body></html>').encode()
+        key="Python-API-V2/VRED_Python_Documentation_Python_API_V2_class_vrCameraTypes_html.html"
+        with tempfile.TemporaryDirectory() as work:
+            book=online.Book(Path(work),"2021")
+            book.catalog={key:"vrCameraTypes"}
+            for page in book.pages:
+                book.file(page).write_bytes(html("<h1>Overview</h1>"))
+            book.file(key).write_bytes(html("<h1>vrCameraTypes</h1><h3>class vrCameraTypes()</h3>"
+                "<h4>class VanishingLinesType()</h4><pre> XYZ()\n\n XY()</pre>"
+                "<h4>class Mode()</h4><pre>&gt; Teleport.\n\n&gt; #### OnGeometry()</pre>"))
+            out=Path(work)/"out"
+            with self.assertRaises(ValueError):  # Far too few declarations for a real year.
+                web_reference.convert(book,out)
+            names=[json.loads(line)["name"] for line in (out/"api.jsonl").read_text("utf8").splitlines()]
+        self.assertEqual(names,["vrCameraTypes","vrCameraTypes.VanishingLinesType","vrCameraTypes.VanishingLinesType.XYZ",
+            "vrCameraTypes.VanishingLinesType.XY","vrCameraTypes.Mode","vrCameraTypes.Mode.OnGeometry"])
 
     def test_missing_year_keeps_archive(self):
         with tempfile.TemporaryDirectory() as work:

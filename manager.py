@@ -103,11 +103,11 @@ def save_snapshot(root, stage, release):
 
 
 def select_year(root):
-    print("\n从 Autodesk 官网下载 Python API　·　仅 2026 年及以后")
+    print("\n从 Autodesk 官网下载 Python API　·　2021 年及以后")
     print("当前资料库　" + ("、".join(versions(root)) or "空"))
     print("输入年度即可下载该年度最新帮助、示例并生成 Mac 资料包。")
     print("  1  VRED 2026       2  VRED 2027       0  退出")
-    print("也可以输入四位年份，后续年度在官网发布后可尝试直接输入。")
+    print("也可以输入其他四位年份，例如 2023。后续年度在官网发布后可尝试直接输入。")
     while True:
         raw = input("选择序号或年份 > ").strip()
         if raw in ("0","q","Q",""):
@@ -249,7 +249,7 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--source", type=Path, action="append", help="only extract this installation (repeatable)")
     mode.add_argument("--pack-only", action="store_true", help="rebuild from archived versions")
-    mode.add_argument("--web",nargs="?",const="menu",metavar="YEAR",help="import Autodesk Help (2026 onward)")
+    mode.add_argument("--web",nargs="?",const="menu",metavar="YEAR",help="import Autodesk Help (2021 onward)")
     args = p.parse_args()
     cfg = config(ROOT)
     if sys.platform == "darwin" and not (args.source or args.pack_only or args.web):
