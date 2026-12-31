@@ -226,7 +226,9 @@ class Catalog:
             if entry.api:
                 entry.new = news.get("new", {}).get(entry.api, {}).get(entry.name, "")
                 entry.changed = news.get("changed", {}).get(entry.api, {}).get(entry.name, "")
-                self.names.setdefault(entry.name.casefold(), entry)
+                self.names.setdefault(entry.name, entry)
+        for entry in list(self.names.values()):  # Only when the capitals do not match exactly.
+            self.names.setdefault(entry.name.casefold(), entry)
 
     def news(self, entry):
         """Say in which release an interface came, for people whose VRED is older than the documentation."""
@@ -292,7 +294,8 @@ class Catalog:
 
     def resolve(self, name):
         """Find an entry by the name used in code, including inherited members and short enum values."""
-        name = name.strip().removesuffix("()").casefold()
+        name = name.strip().removesuffix("()")
+        name = name if name in self.names else name.casefold()  # optimizeMaterials is a function, OptimizeMaterials a constant.
         if name in self.names:
             return self.names[name]
         owner, _, member = name.partition(".")

@@ -130,6 +130,14 @@ class DesktopTests(unittest.TestCase):
         page.find("vrGUIService.getOld")
         self.assertNotIn("更新说明",page.reader.toPlainText())
 
+    def test_names_that_differ_in_capitals(self):
+        manager.snapshot(self.root,fixture(self.root,"2026.2",".. py:method:: Test.join(node)\n\n.. py:attribute:: Test.Join\n"))
+        self.window.refresh()
+        catalog = self.window.search.catalog
+        for name in ("Test.join","Test.Join"):
+            self.assertEqual(catalog.resolve(name).name,name)
+        self.assertEqual(catalog.resolve("test.JOIN").name,"Test.join")
+
     def test_official_versions(self):
         win, page = self.window, self.window.library
         with patch("tools.online.official",return_value=OFFERS) as ask:
