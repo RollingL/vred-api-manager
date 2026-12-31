@@ -35,6 +35,9 @@ OLD = """.. py:class:: vrNodeService
 """
 NEW = OLD.replace("oldNode","newNode").replace("wildcard=False","wildcard=False, root=None")
 
+OFFERS = [dict(year="2027",release="2027.2",releases=["2027","2027.1","2027.2"],updated="2026-11-19"),
+          dict(year="2026",release="2026.2",releases=["2026","2026.1","2026.2"],updated="2026-03-05")]
+
 
 class DesktopTests(unittest.TestCase):
     @classmethod
@@ -95,8 +98,8 @@ class DesktopTests(unittest.TestCase):
             return "2026.2"
         with patch.object(manager,"online_update",side_effect=fetch) as online:
             win.go("library")
-            win.library.year.setCurrentText("2026")
-            win.library.download.click()
+            win.library.show_official(OFFERS)
+            win.library.downloads["2026"].click()
             self.until(lambda:win.progress.maximum()==449)
             self.assertFalse(win.library.isEnabled())
             win.go("search")
@@ -112,25 +115,47 @@ class DesktopTests(unittest.TestCase):
             online.assert_called_once_with(self.root,"2026","latest")
         self.assertIn("2026.2",win.words.text())
 
-    def test_wrong_year_is_explained(self):
-        win = self.window
-        for year in ("1999","abcd",""):
-            win.library.year.setCurrentText(year)
-            win.library.download.click()
+    def test_official_versions(self):
+        win, page = self.window, self.window.library
+        with patch("tools.online.official",return_value=OFFERS) as ask:
+            page.ask.click()
             self.wait()
-            self.assertEqual(win.notice.property("tone"),"bad")
-            self.assertIn("年",win.words.text())
+            ask.assert_called_once_with()
+        self.assertFalse(win.notice.isVisible())
+        self.assertEqual(list(page.downloads),["2027","2026"])
+        self.assertEqual(page.downloads["2027"].text(),"下载")
+        self.assertIn("旧的小版本会被覆盖",page.hint.text())
+        manager.snapshot(self.root,fixture(self.root,"2027.1",".. py:method:: Test.a()\n"))
+        manager.snapshot(self.root,fixture(self.root,"2026.2",".. py:method:: Test.a()\n"))
+        win.refresh()
+        self.assertEqual(page.downloads["2027"].text(),"更新")
+        self.assertEqual(page.downloads["2026"].text(),"检查内容变化")
+        with patch.object(manager,"online_update",return_value="2027.2") as fetch:
+            page.downloads["2027"].click()
+            self.wait()
+            fetch.assert_called_once_with(self.root,"2027","latest")
+
+    def test_failed_query_keeps_earlier_answer(self):
+        page = self.window.library
+        page.show_official(OFFERS)
+        with patch("tools.online.official",side_effect=RuntimeError("查询失败 2026　timed out")):
+            page.ask.click()
+            self.wait()
+        self.assertEqual(self.window.notice.property("tone"),"bad")
+        self.assertIn("检查网络",self.window.words.text())
+        self.assertEqual(list(page.downloads),["2027","2026"])
 
     def test_failed_download_is_explained(self):
         win = self.window
+        win.library.show_official(OFFERS)
         for error,words in ((FileNotFoundError("官网未发布或链接已更改　https://help.autodesk.com/x.html"),"还没有发布"),
                             (RuntimeError("下载失败 a/b.html　timed out"),"再点一次即可继续")):
             with patch.object(manager,"online_update",side_effect=error):
-                win.library.download.click()
+                win.library.downloads["2027"].click()
                 self.wait()
             self.assertIn(words,win.words.text())
             self.assertNotIn("html",win.words.text())
-            self.assertTrue(win.library.download.isEnabled())
+            self.assertTrue(win.library.downloads["2027"].isEnabled())
             self.assertIn("Error",(self.root/"update.log").read_text("utf8"))
 
     def test_search(self):

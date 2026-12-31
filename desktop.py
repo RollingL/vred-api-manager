@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manager
 from compare import compare, versions, write_atomic
+from tools import online
 from tools.online import validate_year
 
 import updater
@@ -30,6 +31,9 @@ from gui.theme import button, label, logo
 def perform(root, kind, args):
     cfg = manager.config(root)
     target = cfg.get("target_version","latest")
+    if kind == "official":
+        print("正在查询 Autodesk 官网…")
+        return online.official()
     if kind == "download":
         name = manager.online_update(root, validate_year(args[0]), target)
         return f"VRED {name} 已是最新，可以查询了。"
@@ -59,6 +63,8 @@ def explain(kind, error):
     text = " ".join(re.sub(r"https?://\S+","",error).split())[:300]
     if kind=="download" and "官网未发布" in text:
         return "没有下载：官网还没有发布这个年份的文档，或者网页地址变了。请换一个年份。"
+    if kind=="official":
+        return "没有查到：连不上 Autodesk 官网，请检查网络后再试。"
     if kind=="download" and text.startswith("下载失败"):
         return "没有下载完：从 Autodesk 官网读取时中断了，请检查网络。已下载的部分会保留，再点一次即可继续。"
     return "没有完成："+text
@@ -297,6 +303,8 @@ class Window(QMainWindow):
         if job.error:
             self.refresh_page(self.library)
             self.say(explain(job.kind,job.error),bad=True,log=True)
+        elif job.kind=="official":
+            self.library.show_official(job.result)
         else:
             self.refresh()
             self.say(job.result)

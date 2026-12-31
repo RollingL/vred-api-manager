@@ -25,6 +25,7 @@ QToolTip {background:@field; color:@ink; border:1px solid @line; padding:4px}
 #graphite {color:@graphite; font-size:13px}
 #heading {font-size:17px; font-weight:600}
 #numeral {font-family:@DIN; font-size:28px}
+#offer {font-family:@DIN; font-size:19px}
 #tag {color:@petrol; background:@tint; border-radius:4px; padding:2px 8px; font-size:12px}
 #notice {background:@tint; border:0}
 #notice[tone="bad"] {background:@red_tint}

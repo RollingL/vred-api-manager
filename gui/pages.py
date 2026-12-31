@@ -1,18 +1,17 @@
 """The four pages: look up, compare, library and settings."""
 import json
 import sys
-from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QScrollArea, QSplitter, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QHBoxLayout, QLineEdit, QScrollArea, QSplitter, QVBoxLayout, QWidget,
 )
 
 import manager
 import updater
-from compare import versions, write_atomic
+from compare import ID, versions, write_atomic
 from tools.catalog import GROUPS, Catalog
 from . import render
 from .theme import Check, Picker, Reader, Results, Segments, button, copy, label, row, rule
@@ -44,6 +43,14 @@ def instructions(root, version):
     return (f"VRED API 文档在 {shown_path(root)}，本项目使用 {version}。\n"
             f"写代码前先运行 {python} {shown_path(root/'versions'/version/'lookup.py')} 接口名 --detail 核对。\n"
             "查不到时再搜索 docs 文件夹，不要凭记忆编造接口。")
+
+
+def clear(layout):
+    while layout.count():
+        item = layout.takeAt(0)
+        if item.widget():
+            item.widget().hide()
+            item.widget().deleteLater()
 
 
 class Split(QSplitter):
@@ -495,22 +502,24 @@ class LibraryPage(QWidget):
         left.setContentsMargins(32, 26, 32, 20)
         left.setSpacing(12)
         outer.addLayout(left, 5)
-        self.year = Picker()
-        self.year.setEditable(True)
-        self.year.addItems([str(y) for y in range(max(2027, datetime.now().year), 2025, -1)])
-        self.year.setCurrentText("2027")
-        self.year.setFixedWidth(104)
-        self.year.lineEdit().setMaxLength(4)
-        self.year.setInsertPolicy(QComboBox.NoInsert)
-        self.year.setAccessibleName("VRED 年份")
-        self.year.setToolTip("可以直接输入 2026 以后的年份，需要官网已经发布")
-        self.year.lineEdit().returnPressed.connect(self.fetch)
-        self.download = button("下载", self.fetch, "action")
-        self.year.currentTextChanged.connect(lambda text: self.name_download())
-        left.addWidget(label("从 Autodesk 官网下载", "heading"))
-        row(left, label("VRED"), self.year, self.download, None)
+        self.official = []
+        self.ask = button("查询官方版本", lambda: window.start("official"), "action", "到 Autodesk 官网查看现在能下载哪些版本")
+        row(left, label("从 Autodesk 官网下载", "heading"), None, self.ask).setContentsMargins(0, 0, 8, 0)
         self.hint = label("", wrap=True)
         left.addWidget(self.hint)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        holder = QWidget()
+        lists = QVBoxLayout(holder)
+        lists.setContentsMargins(0, 0, 8, 0)
+        lists.setSpacing(12)
+        area.setWidget(holder)
+        left.addWidget(area, 1)
+        self.offers = QVBoxLayout()
+        self.offers.setSpacing(4)
+        lists.addLayout(self.offers)
+        self.downloads = {}
         self.local = sys.platform == "win32"
         if self.local:
             self.install = Picker()
@@ -519,22 +528,17 @@ class LibraryPage(QWidget):
             self.extract = button("提取", lambda: window.start("local", self.install.currentData()))
             self.extract.setToolTip("提取安装包里的文档、类型文件和插件示例。安装目录中的自定义插件也会进入本地离线包。")
             self.browse = button("选择目录…", self.select_install, "quiet")
-            left.addSpacing(8)
-            left.addWidget(label("或从这台电脑安装的 VRED 提取", "heading"))
-            row(left, self.install, self.extract, self.browse, None)
+            lists.addSpacing(8)
+            lists.addWidget(label("或从这台电脑安装的 VRED 提取", "heading"))
+            row(lists, self.install, self.extract, self.browse, None)
             self.scan_installs()
-        left.addSpacing(14)
-        left.addWidget(label("已有的版本", "heading"))
+        lists.addSpacing(8)
+        lists.addWidget(label("已有的版本", "heading"))
         self.empty = label("还没有。下载大约需要两三分钟，期间可以继续使用其他功能。", wrap=True)
-        left.addWidget(self.empty)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        holder = QWidget()
-        self.rows = QVBoxLayout(holder)
-        self.rows.setContentsMargins(0, 0, 8, 0)
+        lists.addWidget(self.empty)
+        self.rows = QVBoxLayout()
         self.rows.setSpacing(0)
-        area.setWidget(holder)
-        left.addWidget(area, 1)
+        lists.addLayout(self.rows, 1)
         self.latest = Check("默认版本总是跟随最新")
         self.latest.setToolTip("默认版本会写进资料库的 INDEX.md，AI 会优先按它写代码")
         self.latest.clicked.connect(self.follow_latest)
@@ -562,23 +566,43 @@ class LibraryPage(QWidget):
         right.addWidget(label("不用把文档复制到项目里。文档版权归 Autodesk，请不要上传到公开仓库。", wrap=True))
         right.addStretch()
 
-    def fetch(self):
-        self.window_.start("download", self.year.currentText().strip())
+    def show_official(self, found):
+        self.official = found
+        self.show_offers(versions(self.root))
 
-    def name_download(self):
-        year = self.year.currentText().strip()
-        have = [n for n in versions(self.root) if n.split(".")[0] == year]
-        self.download.setText("检查并更新" if have else "下载")
-        self.hint.setText(f"已有 {'、'.join(have)}。官网内容有变化时才会保存新的一份，旧的保留。" if have
-                          else "无需安装 VRED，也不用登录。")
+    def show_offers(self, names):
+        """List what Autodesk offers, next to what is already here."""
+        clear(self.offers)
+        self.downloads = {}
+        self.ask.setText("重新查询" if self.official else "查询官方版本")
+        self.ask.setObjectName("" if self.official else "action")
+        self.ask.style().unpolish(self.ask)
+        self.ask.style().polish(self.ask)
+        self.hint.setText("官网每个年度只保留最新的一份，旧的小版本会被覆盖，不能单独下载。" if self.official
+                          else "先查询官网现在有哪些版本，再选择下载。无需安装 VRED，也不用登录。")
+        for offer in self.official:
+            local = [ID.fullmatch(n)[1] for n in names if n.split(".")[0].split("-")[0] == offer["year"]]
+            here = offer["release"] in local
+            get = button("检查内容变化" if here else "更新" if local else "下载",
+                         lambda year=offer["year"]: self.window_.start("download", year), "quiet" if here else "action",
+                         "官网有时会改正文档而不改版本号。有变化才会保存新的一份，旧的保留" if here else "")
+            self.downloads[offer["year"]] = get
+            state = "已下载" if here else f"你有 {local[-1]}，可以更新" if local else "还没有下载"
+            facts = [f"官网更新于 {offer['updated']}"] if offer["updated"] else []
+            if len(offer["releases"]) > 1:
+                facts.append(f"包含 {'、'.join(offer['releases'])} 的全部更新")
+            holder = QWidget()
+            box = QVBoxLayout(holder)
+            box.setContentsMargins(0, 4, 0, 4)
+            box.setSpacing(1)
+            row(box, label("VRED " + offer["release"], "offer"), label(state), None, get, spacing=12)
+            if facts:
+                box.addWidget(label("，".join(facts), wrap=True))
+            self.offers.addWidget(holder)
 
     def refresh(self, names, default):
         follow = manager.config(self.root).get("target_version", "latest") == "latest"
-        while self.rows.count():
-            item = self.rows.takeAt(0)
-            if item.widget():
-                item.widget().hide()
-                item.widget().deleteLater()
+        clear(self.rows)
         self.defaults = {}
         for name in reversed(names):
             self.rows.addWidget(self.version_row(name, name == default))
@@ -594,7 +618,7 @@ class LibraryPage(QWidget):
         for control in (self.latest, self.pack, self.used, self.take):
             control.setEnabled(bool(names))
         self.show_instructions(self.used.currentText())
-        self.name_download()
+        self.show_offers(names)
 
     def version_row(self, name, default):
         meta = json.loads((self.root/"versions"/name/"inventory.json").read_text("utf8"))

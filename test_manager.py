@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -91,6 +92,33 @@ class OnlineTests(unittest.TestCase):
             block=online.ET.fromstring(f'<div><pre><span class="{name}"> 1</span><span>root</span> = 13\n'
                                        f'<span class="{name}"> 2</span>    <span>value</span>(root)\n</pre></div>')
             self.assertEqual([text for _,text in web_reference.pieces(block)],["root = 13\n    value(root)"])
+
+    def test_official_versions(self):
+        def page(year,*releases):
+            notes="".join(f"<h2>What's New in API v1 and v2 {r}</h2>" for r in releases)
+            return (f'<html><head><meta name="release" content="{year}"/><meta name="language" content="ENU"/>'
+                    f'<meta name="component" content="VRED-Python-Documentation"/></head><body>'
+                    f'<div id="body-content"><h1>News</h1>{notes}</div></body></html>').encode()
+        site={"2026":(200,page("2026","2026.1","2026","2025.3")),"2027":(200,page("2027","2027.10","2027.2","2027"))}
+        class Connection:
+            def __init__(self,*args,**kwargs): pass
+            def close(self): pass
+            def request(self,method,path,headers): self.year=path.split("/")[2]
+            def getresponse(self):
+                status,data=site.get(self.year,(404,b""))
+                return SimpleNamespace(status=status,read=lambda size:data,
+                                       getheader=lambda name:"Thu, 19 Nov 2026 10:00:00 GMT")
+        with patch.object(online.http.client,"HTTPSConnection",Connection),patch.object(online.time,"sleep"):
+            found=online.official(2028)
+            self.assertEqual([(f["year"],f["release"]) for f in found],[("2027","2027.10"),("2026","2026.1")])
+            self.assertEqual(found[0]["releases"],["2027","2027.2","2027.10"])
+            self.assertEqual(found[1]["releases"],["2026","2026.1"])
+            self.assertEqual(found[0]["updated"],"2026-11-19")
+            # A year that cannot be read must never be reported as a year that does not exist.
+            for answer in ((503,b""),(200,b"<html>")):
+                site["2027"]=answer
+                with self.assertRaises(RuntimeError):
+                    online.official(2028)
 
     def test_guides(self):
         def page(title):

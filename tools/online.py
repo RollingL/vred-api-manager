@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -19,7 +21,9 @@ PAGES = {"v1.html": "API_V1_html", "v2.html": "API_V2_html",
          "WhatsNew.html": "WhatsNew", "Examples.html": "Examples"}
 TOC = "toctree.json"
 GUIDE = re.compile(r"VRED_[A-Za-z0-9_-]+\.html")
+FIRST_YEAR = 2026
 MAX_BYTES = 12 * 1024 * 1024
+AGENT = {"User-Agent": "VRED-API-Manager/2.0 (personal offline reference)"}
 
 
 def validate_year(year):
@@ -62,22 +66,69 @@ def children(page, parent, section):
     return result
 
 
-def release_from_notes(page, year):
-    matches = []
+def releases_in_notes(page, year):
+    """Every release of one year that the release notes describe, oldest first."""
+    matches = set()
     for node in page.iter():
         if node.tag not in ("p", "h2", "h3", "h4", "strong", "h5"):
             continue
         heading = " ".join("".join(node.itertext()).split())
         m = re.fullmatch(r"What's New in (?:Python )?API .*?\b(" + year + r"(?:\.\d+){0,2})", heading, re.I)
         if m:
-            matches.append(m[1])
-    return max(matches, key=lambda v: tuple(map(int,v.split("."))), default=year)
+            matches.add(m[1])
+    return sorted(matches, key=lambda v: tuple(map(int,v.split("."))))
+
+
+def release_from_notes(page, year):
+    return (releases_in_notes(page, year) or [year])[-1]
+
+
+def book_path(year):
+    """Where Autodesk keeps the book of one year."""
+    return f"/cloudhelp/{year}/ENU/VRED-Python-Documentation/files/"
+
+
+def official(last=None):
+    """Ask Autodesk which annual books exist: [{year, release, releases, updated}], newest first.
+
+    Autodesk replaces the book of a year with every update, so only the latest release can be downloaded.
+    A failed request raises, because a silently missing year would look like it does not exist.
+    """
+    context = ssl.create_default_context()
+
+    def ask(year):
+        for attempt in range(3):
+            connection = http.client.HTTPSConnection(HOST, context=context, timeout=20)
+            try:
+                connection.request("GET", book_path(year) + checked_path("WhatsNew.html"), headers=AGENT)
+                response = connection.getresponse()
+                data = response.read(MAX_BYTES+1)
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    raise OSError(f"HTTP {response.status}")
+                releases = releases_in_notes(parse_page(data, year), year) or [year]
+                date = response.getheader("Last-Modified")
+                return dict(year=year, release=releases[-1], releases=releases,
+                            updated=parsedate_to_datetime(date).strftime("%Y-%m-%d") if date else "")
+            except ssl.SSLCertVerificationError:
+                raise
+            except (OSError, http.client.HTTPException, ET.ParseError, ValueError) as exc:
+                if attempt == 2:
+                    raise RuntimeError(f"查询失败 {year}　{exc}") from exc
+                time.sleep(attempt+1)
+            finally:
+                connection.close()
+
+    years = [str(y) for y in range(FIRST_YEAR, (last or datetime.now().year+2)+1)]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        return [found for found in pool.map(ask, years) if found][::-1]
 
 
 class Book:
     def __init__(self, root, year):
         self.year = validate_year(year)
-        self.base = f"/cloudhelp/{self.year}/ENU/VRED-Python-Documentation/files/"
+        self.base = book_path(self.year)
         self.url = "https://" + HOST + self.base
         self.cache = root / ".downloads" / self.year
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -105,7 +156,7 @@ class Book:
         if not getattr(self.local, "connection", None):
             self.local.connection = http.client.HTTPSConnection(HOST, context=self.context, timeout=28)
         conn = self.local.connection
-        conn.request("GET", path, headers={"User-Agent": "VRED-API-Manager/2.0 (personal offline reference)"})
+        conn.request("GET", path, headers=AGENT)
         response = conn.getresponse()
         if response.status != 200:
             conn.close()
